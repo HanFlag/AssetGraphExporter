@@ -356,9 +356,19 @@ namespace AGE::McpToolsDetail
 		const FString SelectPath = StringArgument(Arguments, TEXT("select"));
 		const int32 MaxChars = FMath::Max(IntArgument(Arguments, TEXT("maxChars"), DefaultMaxChars), 1000);
 
-		const TSharedPtr<FJsonValue> Root = MakeShared<FJsonValueObject>(ExportAsset(*Loaded.Asset, BoolArgument(Arguments, TEXT("full"), false), BoolArgument(Arguments, TEXT("details"), false)));
+		const bool bFull = BoolArgument(Arguments, TEXT("full"), false);
+		const bool bDetails = BoolArgument(Arguments, TEXT("details"), false);
+		const TSharedPtr<FJsonValue> Root = MakeShared<FJsonValueObject>(ExportAsset(*Loaded.Asset, bFull, bDetails));
 		FString SelectError;
-		const TSharedPtr<FJsonValue> Selected = AGE::JsonQuery::Select(Root, SelectPath, SelectError);
+		TSharedPtr<FJsonValue> Selected = AGE::JsonQuery::Select(Root, SelectPath, SelectError);
+		FString Note;
+		if (!Selected.IsValid() && !bFull)
+		{
+			// Values equal to their defaults are left out, so a path into them is missing: look again with every value.
+			SelectError.Reset();
+			Selected = AGE::JsonQuery::Select(MakeShared<FJsonValueObject>(ExportAsset(*Loaded.Asset, true, bDetails)), SelectPath, SelectError);
+			Note = TEXT("\nEvery value here equals its default, so it is shown as with full:true.");
+		}
 		if (!Selected.IsValid())
 		{
 			return ErrorResult(SelectError);
@@ -367,11 +377,11 @@ namespace AGE::McpToolsDetail
 		const FString Json = AGE::JsonQuery::ToCompactString(Selected);
 		if (Json.Len() <= MaxChars)
 		{
-			return TextResult(Loaded.Source + TEXT("\n") + Json);
+			return TextResult(Loaded.Source + Note + TEXT("\n") + Json);
 		}
 		return TextResult(FString::Printf(
 			TEXT("%s\nThe result is %d chars (maxChars %d), so this is an outline. Call again with 'select' set to one of these paths, or raise maxChars.\n%s"),
-			*Loaded.Source, Json.Len(), MaxChars, *AGE::JsonQuery::Outline(Selected, SelectPath)));
+			*(Loaded.Source + Note), Json.Len(), MaxChars, *AGE::JsonQuery::Outline(Selected, SelectPath)));
 	}
 
 	FModelContextProtocolToolResult StateTreeOverview(const FJsonObject& Arguments)

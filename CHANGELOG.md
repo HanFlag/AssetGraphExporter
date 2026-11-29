@@ -25,6 +25,15 @@
 - The activity window names the 5.9 built-in tools `describe_toolsets` and `describe_tools` (5.8 had `describe_toolset`).
 - `age_animbp_overview` and `age_blueprint_overview` name a Select node's options: `Select(IsBlocking; False: WalkSpeed, True: BlockSpeed)` for a bool, the entry names for an enum. They were written as `Select(a, b, index)`, which did not say which option is False.
 - `age_status` in the editor says whether a Play-In-Editor session is running and lists the unsaved maps and assets (what closing the editor for a build would lose).
+- After a Live Coding patch the editor shows a notification when the patch changed the layout of C++ classes or structs while re-instancing is off (the editor keeps the old layouts: do not save), names the classes that were re-instanced, or says that headers changed with no reflected layout change. `age_status` lists the same. `AGELiveCodingState.h` tells other plugins whether a patch left old layouts in memory.
+- `age_blueprint_overview` writes a function's return values with their types on its entry line, and its local variables on a `locals:` line below it. `age_find_usages`: when the class is not found, the error says that a function or property needs its class (`Class::Member`).
+- `age_status`: other plugins can add their own lines (`AGE::Mcp::OnStatusLines()`).
+- New tool `age_capture`: pictures of the level viewport (the game, while Play In Editor runs in it), an editor window or an asset's editor, returned as an image to look at. `target: "preview"` draws static and skeletal meshes side by side in a scene of their own, with a chosen camera angle and animation pose, without opening an editor. Several frames come back as one picture, and the user gets an mp4 video (H.264, with the encoder that comes with Windows), an animated GIF and the single frames under `Saved/AGE/Captures`. Up to 600 frames (30 a second for 20 s): the video has all of them, the returned picture at most 60, evenly spread, so more frames do not make the answer bigger. `AGECapture.h` lets other plugins take viewport pictures and record long videos frame by frame (`FCaptureRecording`).
+- New tool `age_primary_assets`: the Asset Manager's primary asset types, what each one scans, and the ids it found.
+- `age_level_actors` no longer shows false, 0 and other zero values as empty.
+- Exports: values written as the engine's text (structs such as GUIDs and gameplay tags, map keys other than strings and names, delegates) are no longer empty when they are false, 0 or another zero value. For example, a map keyed by an enum lost the name of its first entry.
+- Customizable Objects of the Mutable plugin export their node graph in a `customizableObject` section (nodes, pins and links, as any graph). The graph is found through reflection, so the Mutable plugin is not a dependency and stays off in projects that do not use it.
+- `age_get_asset`: a `select` path into values that all equal their defaults (which are not written) now returns them as `full: true` would, with a note, instead of an error.
 
 ## 0.3.1 (beta) — 2026-11-03
 

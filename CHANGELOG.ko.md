@@ -25,6 +25,15 @@
 - 활동 창이 5.9 내장 도구 `describe_toolsets`, `describe_tools`의 이름을 보여 줍니다(5.8에는 `describe_toolset`).
 - `age_animbp_overview`와 `age_blueprint_overview`가 Select 노드의 선택지에 이름을 붙입니다. bool이면 `Select(IsBlocking; False: WalkSpeed, True: BlockSpeed)`, enum이면 항목 이름입니다. 전에는 `Select(a, b, index)`로 써서 어느 쪽이 False인지 알 수 없었습니다.
 - 에디터에서 `age_status`가 Play-In-Editor가 돌고 있는지와 저장 안 된 맵·에셋 목록(빌드하려고 에디터를 닫으면 잃는 것)을 알려 줍니다.
+- 라이브 코딩 패치 뒤 에디터가 알림을 띄웁니다. 재인스턴스화가 꺼진 채 C++ 클래스나 구조체의 레이아웃이 바뀌었으면(에디터가 옛 레이아웃을 그대로 씀: 저장하지 말 것) 알리고, 재인스턴스화된 클래스 이름을 보여 주고, 헤더는 바뀌었지만 리플렉션 레이아웃은 그대로인 경우도 알려 줍니다. `age_status`도 같은 내용을 보여 줍니다. `AGELiveCodingState.h`로 다른 플러그인이 패치 뒤 옛 레이아웃이 메모리에 남았는지 알 수 있습니다.
+- `age_blueprint_overview`가 함수의 반환값과 타입을 함수 첫 줄에, 지역 변수를 그 아래 `locals:` 줄에 씁니다. `age_find_usages`는 클래스를 못 찾으면 함수나 속성에는 클래스가 필요하다(`Class::Member`)고 알려 줍니다.
+- `age_status`: 다른 플러그인이 자기 줄을 더할 수 있습니다(`AGE::Mcp::OnStatusLines()`).
+- 새 도구 `age_capture`: 레벨 뷰포트(Play In Editor 중이면 게임 화면), 에디터 창, 에셋 편집기를 찍어 볼 수 있는 그림으로 돌려줍니다. `target: "preview"`는 스태틱·스켈레탈 메시를 편집기를 열지 않고 따로 만든 장면에 나란히 놓고, 정한 카메라 각도와 애니메이션 자세로 그립니다. 여러 프레임은 그림 한 장으로 돌아오고, 사용자용으로 mp4 영상(H.264, Windows에 들어 있는 인코더), 움직이는 GIF, 프레임별 그림이 `Saved/AGE/Captures`에 남습니다. 최대 600프레임(초당 30장으로 20초)이며, 영상에는 전부, 돌려주는 그림에는 고르게 고른 60장 이하가 들어가서 프레임을 늘려도 답이 커지지 않습니다. `AGECapture.h`로 다른 플러그인이 뷰포트를 찍고 긴 영상을 프레임마다 쓸 수 있습니다(`FCaptureRecording`).
+- 새 도구 `age_primary_assets`: Asset Manager의 주 에셋 형식, 형식마다 스캔하는 곳, 찾은 id 목록.
+- `age_level_actors`가 false, 0 같은 0 값을 더 이상 빈 값으로 보여 주지 않습니다.
+- 내보내기: 엔진의 텍스트 형식으로 쓰는 값(GUID·게임플레이 태그 같은 구조체, 문자열·이름이 아닌 맵 키, 델리게이트)이 false, 0 같은 0 값일 때 더 이상 비어 나오지 않습니다. 예를 들어 enum을 키로 쓰는 맵은 첫 항목의 이름이 빠져 있었습니다.
+- Mutable 플러그인의 Customizable Object가 노드 그래프를 `customizableObject` 절에 내보냅니다(다른 그래프처럼 노드·핀·연결). 그래프를 리플렉션으로 찾으므로 Mutable 플러그인에 의존하지 않고, 쓰지 않는 프로젝트에서는 꺼진 채로 둡니다.
+- `age_get_asset`: `select` 경로가 모두 기본값이라 쓰이지 않은 값을 가리키면, 오류 대신 `full: true`처럼 그 값을 메모와 함께 돌려줍니다.
 
 ## 0.3.1 (베타) — 2026-11-03
 

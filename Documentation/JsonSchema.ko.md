@@ -54,6 +54,7 @@
   "blueprint": { },                // 처리기가 추가하는 섹션 (Blueprint / AnimBlueprint)
   "stateTree": { },                // 〃 (StateTree)
   "niagara": { },                  // 〃 (Niagara System)
+  "customizableObject": { },       // 〃 (Mutable 플러그인의 Customizable Object)
   "warnings": [ "..." ]            // 중단되지는 않았지만 문제가 있었던 것
 }
 ```
@@ -272,3 +273,11 @@ UE 5.8은 이 정보를 노드의 `Binding` 객체(`UAnimGraphNodeBinding_Base::
 - `defaults`와 `inactive`는 엔진 스택 코드의 입력 목록 함수(`FNiagaraStackGraphUtilities::GetStackFunctionInputs`, `GetStackFunctionStaticSwitchPins`)로 만듭니다. 지금 스위치 값 때문에 숨겨진 입력은 `defaults`에 넣지 않습니다.
 - enum 값은 내부 이름(`NewEnumerator1`)과 함께, 다를 때 에디터에 보이는 이름을 `displayName`으로 씁니다.
 - 함수 호출 노드의 `CachedChangeId`는 에셋을 불러올 때마다 바뀌는 값이라 그래프에서 뺍니다. 그래서 같은 에셋은 매번 같은 JSON이 나옵니다.
+
+### `customizableObject`
+
+Customizable Object(Mutable 플러그인)의 노드 그래프를 위 "그래프, 노드, 핀" 형식으로 씁니다. 그래프를 리플렉션(`UCustomizableObject::Source`)으로 찾으므로 내보내기 도구가 Mutable 플러그인에 의존하지 않습니다.
+
+```jsonc
+"customizableObject": { "graphs": [ { "name": "...", "kind": "Source", "nodes": [ ... ] } ] }
+```

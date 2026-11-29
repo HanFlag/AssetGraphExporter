@@ -59,6 +59,8 @@ and do not ask them to type engine commands.
 | What is where in the open level: actors in a box or radius, their location, bounds and mesh; property values and component attachment; `world: "pie"` for the running play session (editor only) | `age_level_actors` |
 | An animation's length, frames and bone tracks; bones' component-space positions over time and peak speed; two animations compared | `age_anim_overview` |
 | The last lines of the output log by category and regular expression, e.g. after a play session | `age_log` |
+| See it with your own eyes or show the user: the viewport (the game during play), an editor window, an asset's editor, or meshes in a preview scene; several frames come back as one picture, the user gets an mp4 | `age_capture` |
+| The Asset Manager's primary asset types, what each scans, and the ids it found | `age_primary_assets` |
 | Where answers come from, versions | `age_status` |
 | Stop the background server (required before building C++) | `age_shutdown` |
 | Open the activity window when the user asks (it normally starts by itself) | `age_open_window` |
@@ -73,7 +75,7 @@ saved file or an earlier export.
 - Start with an overview tool; use `age_get_asset` with `select` only for the part you need.
   When `age_get_asset` returns an outline instead of JSON, narrow `select` rather than raising `maxChars`.
 - Prefer one `age_*` call over many built-in calls for reading. <!-- age:edit built-in -->Use built-in tools for what `age_*` does not do
-  (editing, PIE, logs, viewport capture).<!-- /age:edit -->
+  (editing, playing the game).<!-- /age:edit -->
 - Run `age_find_usages` before renaming or removing a C++ member, and `age_diff` to answer "what changed".
 - The first `age_find_usages` over a large project exports every Blueprint once (seconds to a minute); later calls
   reuse the cache.

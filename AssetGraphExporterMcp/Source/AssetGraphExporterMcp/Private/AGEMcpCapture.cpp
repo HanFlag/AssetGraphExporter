@@ -37,7 +37,14 @@ namespace AGE::McpCaptureDetail
 	using UE::ModelContextProtocol::MakeErrorResult;
 	using UE::ModelContextProtocol::MakeTextResult;
 
-	constexpr int32 MaxFrames = 60;
+	/** 30 a second over MaxSeconds. The picture you get shows at most 60 of them (FCaptureRecording). */
+	constexpr int32 MaxFrames = 600;
+	/** A preview draws all its frames at once, in memory. */
+	constexpr int32 MaxPreviewFrames = 60;
+	/** Up to this many frames, the answer lists the time of each. */
+	constexpr int32 MaxTimesListed = 60;
+	/** 60 video frames a second at most, also for pictures taken as fast as the editor draws (interval 0). */
+	constexpr double MinVideoFrameSeconds = 1.0 / 60.0;
 	/** A capture answers within this, well inside a client's tool timeout. */
 	constexpr double MaxSeconds = 20.0;
 	constexpr int32 DefaultLongSide = 1024;
@@ -358,10 +365,8 @@ namespace AGE::McpCaptureDetail
 	}
 
 	/** The files written, as text, with the picture to look at when bImage. Lines: what the pictures are of. */
-	FModelContextProtocolToolResult FramesResult(const TArray<FFrame>& Frames, double Interval, int32 LongSide, bool bImage, TArray<FString> Lines)
+	FModelContextProtocolToolResult LinesResult(const TArray<FString>& Lines, const TArray64<uint8>& Jpeg)
 	{
-		TArray64<uint8> Jpeg;
-		AGE::Mcp::WriteCaptureFrames(Frames, Interval, LongSide, Lines, bImage ? &Jpeg : nullptr);
 		FModelContextProtocolToolResult Result = MakeTextResult(FString::Join(Lines, TEXT("\n")));
 		if (!Jpeg.IsEmpty())
 		{
@@ -372,13 +377,20 @@ namespace AGE::McpCaptureDetail
 		return Result;
 	}
 
+	FModelContextProtocolToolResult FramesResult(const TArray<FFrame>& Frames, double Interval, int32 LongSide, bool bImage, TArray<FString> Lines)
+	{
+		TArray64<uint8> Jpeg;
+		AGE::Mcp::WriteCaptureFrames(Frames, Interval, LongSide, Lines, bImage ? &Jpeg : nullptr);
+		return LinesResult(Lines, Jpeg);
+	}
+
 	class FCapture : public TSharedFromThis<FCapture>
 	{
 	public:
 		FCapture(TSharedRef<SWidget> InWidget, FString InName, int32 InFrames, double InInterval, int32 InLongSide, bool bInImage, double InFirstDelay,
 			FJsonObject InArguments, IModelContextProtocolTool::FResultCallback InOnComplete)
 			: Widget(MoveTemp(InWidget)), Name(MoveTemp(InName)), FrameCount(InFrames), Interval(InInterval), LongSide(InLongSide), bImage(bInImage), FirstDelay(InFirstDelay)
-			, Arguments(MoveTemp(InArguments)), OnComplete(MoveTemp(InOnComplete))
+			, Arguments(MoveTemp(InArguments)), OnComplete(MoveTemp(InOnComplete)), Recording(FMath::Max(InInterval, MinVideoFrameSeconds))
 		{
 		}
 
@@ -405,7 +417,7 @@ namespace AGE::McpCaptureDetail
 			{
 				return End(MakeErrorResult(TEXT("The capture was cancelled. No files were written.")));
 			}
-			if (Elapsed < Frames.Num() * Interval)
+			if (Elapsed < Taken * Interval)
 			{
 				return true;
 			}
@@ -415,27 +427,29 @@ namespace AGE::McpCaptureDetail
 				return End(MakeErrorResult(FString::Printf(TEXT("The editor could not take a picture of %s (is its window minimized or hidden?). No files were written."), *Name)));
 			}
 			Frame.Seconds = Elapsed;
-			// Several frames are kept small from the start; one frame is saved at full size.
-			Frames.Add(FrameCount > 1 ? Resized(Frame, FitSize(Frame.Width, Frame.Height, LongSide)) : MoveTemp(Frame));
-			if (Frames.Num() < FrameCount)
+			++Taken;
+			if (FrameCount == 1)
 			{
-				// A window resized in between would give frames of different sizes.
-				if (Frames.Last().Width != Frames[0].Width || Frames.Last().Height != Frames[0].Height)
-				{
-					return End(MakeErrorResult(TEXT("The window changed size during the capture. No files were written; try again.")));
-				}
-				return true;
+				// One frame is saved at full size.
+				return End(FramesResult({ MoveTemp(Frame) }, Interval, LongSide, bImage, { FString::Printf(TEXT("Picture of %s."), *Name) }));
 			}
-			return End(Write());
+			// Kept small from the start; a window resized in between is fitted to the first frame's size.
+			Recording.Add(Resized(Frame, FitSize(Frame.Width, Frame.Height, LongSide)));
+			return Taken < FrameCount ? true : End(Write());
 		}
 
 		FModelContextProtocolToolResult Write()
 		{
+			const TArray<double>& Times = Recording.Times();
 			TArray<FString> Lines;
-			Lines.Add(FrameCount == 1 ? FString::Printf(TEXT("Picture of %s."), *Name)
-				: FString::Printf(TEXT("%d pictures of %s over %.2f s (%.2f s apart; real times: %s)."), Frames.Num(), *Name, Frames.Last().Seconds - Frames[0].Seconds, Interval,
-					*FString::JoinBy(Frames, TEXT(", "), [this](const FFrame& Frame) { return FString::Printf(TEXT("%.2f"), Frame.Seconds - Frames[0].Seconds); })));
-			return FramesResult(Frames, Interval, LongSide, bImage, MoveTemp(Lines));
+			Lines.Add(Times.Num() <= MaxTimesListed
+				? FString::Printf(TEXT("%d pictures of %s over %.2f s (%.2f s apart; real times: %s)."), Times.Num(), *Name, Times.Last() - Times[0], Interval,
+					*FString::JoinBy(Times, TEXT(", "), [&Times](double Time) { return FString::Printf(TEXT("%.2f"), Time - Times[0]); }))
+				: FString::Printf(TEXT("%d pictures of %s over %.2f s (%.2f s apart asked, %.3f s on average)."), Times.Num(), *Name, Times.Last() - Times[0], Interval,
+					(Times.Last() - Times[0]) / (Times.Num() - 1)));
+			TArray64<uint8> Jpeg;
+			Recording.Finish(Lines, bImage ? &Jpeg : nullptr);
+			return LinesResult(Lines, Jpeg);
 		}
 
 		/** Always returns false: the ticker is done. The tool's reference to this object goes with it. */
@@ -452,7 +466,8 @@ namespace AGE::McpCaptureDetail
 		IModelContextProtocolTool::FResultCallback OnComplete;
 		double Start = 0.0;
 		bool bCancelled = false;
-		TArray<FFrame> Frames;
+		int32 Taken = 0;
+		AGE::Mcp::FCaptureRecording Recording;
 		FDelegateHandle ThrottleHandle;
 	};
 
@@ -493,7 +508,8 @@ namespace AGE::McpCaptureDetail
 				"'yaw' and 'pitch' place the camera, 'animation' and 'time' pose the skeletal meshes (with frames above 1, 'interval' is animation time, so the pictures show the animation over time at once; "
 				"'animation' alone uses its preview mesh). "
 				"frames above 1 takes several pictures 'interval' seconds apart, to see motion (a playing game, an animation preview): "
-				"you get them as one picture, left to right then top to bottom, and the user gets an animated GIF and an mp4 video (H.264, on Windows). "
+				"you get them as one picture, left to right then top to bottom (at most 60 of them, evenly spread, so more frames cost you nothing more), "
+				"and the user gets an mp4 video of all of them (H.264, on Windows) and an animated GIF of those in your picture. "
 				"Files go under the project's Saved/AGE/Captures; give the user the paths. You cannot watch the video: the one picture shows the same frames.");
 		}
 
@@ -514,7 +530,7 @@ namespace AGE::McpCaptureDetail
 			Properties->SetField(TEXT("yaw"), Property(TEXT("number"), TEXT("With target \"preview\": where the camera stands around the assets, in degrees. 0 looks at the side facing +Y (a character's front), 90 at the side facing -X, 180 at the back. Default 30.")));
 			Properties->SetField(TEXT("pitch"), Property(TEXT("number"), TEXT("With target \"preview\": how far the camera is above the horizon, in degrees (90 looks straight down). Default 15.")));
 			Properties->SetField(TEXT("title"), Property(TEXT("string"), TEXT("With target \"window\": part of the window's title.")));
-			Properties->SetField(TEXT("frames"), Property(TEXT("integer"), TEXT("How many pictures, default 1, at most 60.")));
+			Properties->SetField(TEXT("frames"), Property(TEXT("integer"), TEXT("How many pictures, default 1, at most 600 (with target \"preview\", 60). For a smooth video, interval 0.033 (30 a second).")));
 			Properties->SetField(TEXT("interval"), Property(TEXT("number"), TEXT("Seconds between pictures, default 0.2. frames x interval is at most 20 s.")));
 			Properties->SetField(TEXT("size"), Property(TEXT("integer"), TEXT("Longest side in pixels of the image returned to you and of the frames, default 1024, at most 1568. A single picture's file keeps its full size.")));
 			Properties->SetField(TEXT("image"), Property(TEXT("boolean"), TEXT("false: only write the files and return their paths, without the image. Default true.")));
@@ -559,6 +575,11 @@ namespace AGE::McpCaptureDetail
 			}
 			if (Target.TrimStartAndEnd() == TEXT("preview"))
 			{
+				if (Frames > MaxPreviewFrames)
+				{
+					Refuse(FString::Printf(TEXT("With target \"preview\", 'frames' is at most %d. Nothing was captured."), MaxPreviewFrames));
+					return;
+				}
 				if (!GEditor || IsRunningCommandlet())
 				{
 					Refuse(TEXT("A preview is drawn by the editor, so it needs the project open in the Unreal editor. Nothing was captured."));
@@ -638,46 +659,184 @@ bool AGE::Mcp::CaptureLevelViewport(int32 LongSide, FCaptureFrame& OutFrame, FSt
 	return true;
 }
 
+namespace AGE::McpCaptureDetail
+{
+	FString NewCaptureFolder()
+	{
+		const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("AGE") / TEXT("Captures") / FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S_%s")));
+		IFileManager::Get().MakeDirectory(*Folder, /*Tree=*/true);
+		return Folder;
+	}
+
+	void SavePicture(const FString& Path, const FFrame& Picture, const FString& What, TArray<FString>& OutLines)
+	{
+		const bool bSaved = FImageUtils::SaveImageByExtension(*Path, FImageView(Picture.Pixels.GetData(), Picture.Width, Picture.Height));
+		OutLines.Add(FString::Printf(TEXT("%s: %s (%d x %d)%s"), *What, *Path, Picture.Width, Picture.Height, bSaved ? TEXT("") : TEXT(" -- COULD NOT BE WRITTEN")));
+	}
+
+	void CompressShown(const FFrame& Shown, TArray64<uint8>* OutJpeg)
+	{
+		if (OutJpeg)
+		{
+			FImageUtils::CompressImage(*OutJpeg, TEXT("jpg"), FImageView(Shown.Pixels.GetData(), Shown.Width, Shown.Height), 85);
+		}
+	}
+}
+
 void AGE::Mcp::WriteCaptureFrames(const TArray<FCaptureFrame>& Frames, double FrameSeconds, int32 LongSide, TArray<FString>& OutLines, TArray64<uint8>* OutJpeg)
 {
 	using namespace AGE::McpCaptureDetail;
-	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("AGE") / TEXT("Captures") / FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S_%s")));
-	IFileManager::Get().MakeDirectory(*Folder, /*Tree=*/true);
-	const auto Save = [&Folder, &OutLines](const TCHAR* File, const FFrame& Picture, const TCHAR* What)
-	{
-		const FString Path = Folder / File;
-		const bool bSaved = FImageUtils::SaveImageByExtension(*Path, FImageView(Picture.Pixels.GetData(), Picture.Width, Picture.Height));
-		OutLines.Add(FString::Printf(TEXT("%s: %s (%d x %d)%s"), What, *Path, Picture.Width, Picture.Height, bSaved ? TEXT("") : TEXT(" -- COULD NOT BE WRITTEN")));
-	};
-
-	FFrame Shown;
 	if (Frames.Num() == 1)
 	{
-		Save(TEXT("capture.png"), Frames[0], TEXT("file"));
-		Shown = Resized(Frames[0], FitSize(Frames[0].Width, Frames[0].Height, FMath::Clamp(LongSide, 64, MaxLongSide)));
+		SavePicture(NewCaptureFolder() / TEXT("capture.png"), Frames[0], TEXT("file"), OutLines);
+		CompressShown(Resized(Frames[0], FitSize(Frames[0].Width, Frames[0].Height, FMath::Clamp(LongSide, 64, MaxLongSide))), OutJpeg);
+		return;
+	}
+	FCaptureRecording Recording(FrameSeconds);
+	for (int32 Index = 0; Index < Frames.Num(); ++Index)
+	{
+		FCaptureFrame Frame = Frames[Index];
+		Frame.Seconds = Index * FrameSeconds;
+		Recording.Add(MoveTemp(Frame));
+	}
+	Recording.Finish(OutLines, OutJpeg);
+}
+
+struct AGE::Mcp::FCaptureRecording::FImpl
+{
+	/** At most this many pictures stay in memory, for the sheet, the GIF and the single pictures. */
+	static constexpr int32 MaxKept = 60;
+
+	/**
+	 * The video's frames, from the first picture's time on: the Windows encoder keeps to the frame rate it was given and drops
+	 * pictures that come between its frames, so they are put on its frames here.
+	 */
+	double FrameSeconds = 0.0;
+	int32 VideoFrames = 0;
+	FString Folder;
+	TArray<double> Times;
+	/** The newest picture: it goes into the video frames up to the next one. */
+	FCaptureFrame Last;
+	FMp4Writer Video;
+	bool bVideo = false;
+	FString VideoError;
+	/** Every Stride-th picture, with its place among them all. */
+	TArray<FCaptureFrame> Kept;
+	TArray<int32> KeptIndex;
+	int32 Stride = 1;
+
+	/** The video frames whose middle comes before Before show the newest picture so far. */
+	void WriteVideoFrames(double Before)
+	{
+		while (bVideo && Times[0] + (VideoFrames + 0.5) * FrameSeconds < Before)
+		{
+			bVideo = Video.Add(Last, VideoFrames * FrameSeconds, FrameSeconds, VideoError);
+			++VideoFrames;
+		}
+	}
+};
+
+AGE::Mcp::FCaptureRecording::FCaptureRecording(double FrameSeconds)
+	: Impl(MakePimpl<FImpl>())
+{
+	Impl->FrameSeconds = FMath::Max(FrameSeconds, 0.001);
+}
+
+void AGE::Mcp::FCaptureRecording::Add(FCaptureFrame Frame)
+{
+	using namespace AGE::McpCaptureDetail;
+	FImpl& Rec = *Impl;
+	if (Rec.Times.IsEmpty())
+	{
+		Rec.Folder = NewCaptureFolder();
 	}
 	else
 	{
-		Shown = ContactSheet(Frames, MaxLongSide);
-		Save(TEXT("sheet.jpg"), Shown, TEXT("all frames in one picture, left to right then top to bottom"));
-		const FString GifPath = Folder / TEXT("capture.gif");
-		const bool bGif = FFileHelper::SaveArrayToFile(MakeGif(Frames, FrameSeconds), *GifPath);
-		OutLines.Add(FString::Printf(TEXT("animation for the user to open (256 colors): %s%s"), *GifPath, bGif ? TEXT("") : TEXT(" -- COULD NOT BE WRITTEN")));
-		const FString VideoPath = Folder / TEXT("capture.mp4");
-		FString VideoError;
-		OutLines.Add(WriteMp4(VideoPath, Frames, FrameSeconds, VideoError)
-			? FString::Printf(TEXT("video for the user to open (H.264 mp4, %.2f s a frame): %s"), FrameSeconds, *VideoPath)
-			: FString::Printf(TEXT("video: not written (%s); the GIF shows the same"), *VideoError));
-		for (int32 Index = 0; Index < Frames.Num(); ++Index)
+		if (Frame.Width != Rec.Last.Width || Frame.Height != Rec.Last.Height)
 		{
-			FImageUtils::SaveImageByExtension(*(Folder / FString::Printf(TEXT("frame_%03d.png"), Index)), FImageView(Frames[Index].Pixels.GetData(), Frames[Index].Width, Frames[Index].Height));
+			Frame = Resized(Frame, FIntPoint(Rec.Last.Width, Rec.Last.Height));
 		}
-		OutLines.Add(FString::Printf(TEXT("single frames: %s (%d x %d)"), *(Folder / TEXT("frame_000.png ...")), Frames[0].Width, Frames[0].Height));
+		// The video starts with the second picture: a single one is no video.
+		if (Rec.Times.Num() == 1)
+		{
+			Rec.bVideo = Rec.Video.Open(Rec.Folder / TEXT("capture.mp4"), Rec.Last.Width, Rec.Last.Height, Rec.FrameSeconds, Rec.VideoError);
+		}
+		Rec.WriteVideoFrames(Frame.Seconds);
 	}
-	if (OutJpeg)
+	const int32 Index = Rec.Times.Num();
+	Rec.Times.Add(Frame.Seconds);
+	if (Index % Rec.Stride == 0)
 	{
-		FImageUtils::CompressImage(*OutJpeg, TEXT("jpg"), FImageView(Shown.Pixels.GetData(), Shown.Width, Shown.Height), 85);
+		Rec.Kept.Add(Frame);
+		Rec.KeptIndex.Add(Index);
+		if (Rec.Kept.Num() > FImpl::MaxKept)
+		{
+			// Every other one goes, so those kept stay evenly spread over all the frames so far.
+			for (int32 From = 2, To = 1; From < Rec.Kept.Num(); From += 2, ++To)
+			{
+				Rec.Kept[To] = MoveTemp(Rec.Kept[From]);
+				Rec.KeptIndex[To] = Rec.KeptIndex[From];
+			}
+			const int32 Count = (Rec.Kept.Num() + 1) / 2;
+			Rec.Kept.SetNum(Count);
+			Rec.KeptIndex.SetNum(Count);
+			Rec.Stride *= 2;
+		}
 	}
+	Rec.Last = MoveTemp(Frame);
+}
+
+const TArray<double>& AGE::Mcp::FCaptureRecording::Times() const
+{
+	return Impl->Times;
+}
+
+const FString& AGE::Mcp::FCaptureRecording::Folder() const
+{
+	return Impl->Folder;
+}
+
+void AGE::Mcp::FCaptureRecording::Finish(TArray<FString>& OutLines, TArray64<uint8>* OutJpeg)
+{
+	using namespace AGE::McpCaptureDetail;
+	FImpl& Rec = *Impl;
+	if (Rec.Times.Num() == 1)
+	{
+		SavePicture(Rec.Folder / TEXT("capture.png"), Rec.Last, TEXT("file"), OutLines);
+		CompressShown(Rec.Last, OutJpeg);
+		return;
+	}
+	if (Rec.Times.IsEmpty())
+	{
+		return;
+	}
+	// The last picture gets the frame it falls into.
+	Rec.WriteVideoFrames(Rec.Last.Seconds + Rec.FrameSeconds);
+	if (Rec.bVideo)
+	{
+		Rec.bVideo = Rec.Video.Close(Rec.VideoError);
+	}
+	const bool bSpread = Rec.Kept.Num() < Rec.Times.Num();
+	const FFrame Sheet = ContactSheet(Rec.Kept, MaxLongSide);
+	SavePicture(Rec.Folder / TEXT("sheet.jpg"), Sheet, bSpread
+		? FString::Printf(TEXT("%d of the %d frames, evenly spread, in one picture, left to right then top to bottom"), Rec.Kept.Num(), Rec.Times.Num())
+		: FString(TEXT("all frames in one picture, left to right then top to bottom")), OutLines);
+
+	const FString GifPath = Rec.Folder / TEXT("capture.gif");
+	const double GifSeconds = (Rec.Times[Rec.KeptIndex.Last()] - Rec.Times[Rec.KeptIndex[0]]) / (Rec.Kept.Num() - 1);
+	const bool bGif = FFileHelper::SaveArrayToFile(MakeGif(Rec.Kept, GifSeconds), *GifPath);
+	OutLines.Add(FString::Printf(TEXT("animation for the user to open (256 colors%s): %s%s"), bSpread ? TEXT(", the frames of the one picture") : TEXT(""), *GifPath, bGif ? TEXT("") : TEXT(" -- COULD NOT BE WRITTEN")));
+	OutLines.Add(Rec.bVideo
+		? FString::Printf(TEXT("video for the user to open (H.264 mp4, %d frames, %.1f a second, each picture at the time it was taken): %s"), Rec.VideoFrames, 1.0 / Rec.FrameSeconds, *(Rec.Folder / TEXT("capture.mp4")))
+		: FString::Printf(TEXT("video: not written (%s); the GIF has the frames of the one picture"), *Rec.VideoError));
+
+	for (int32 Index = 0; Index < Rec.Kept.Num(); ++Index)
+	{
+		FImageUtils::SaveImageByExtension(*(Rec.Folder / FString::Printf(TEXT("frame_%03d.png"), Rec.KeptIndex[Index])), FImageView(Rec.Kept[Index].Pixels.GetData(), Rec.Kept[Index].Width, Rec.Kept[Index].Height));
+	}
+	OutLines.Add(FString::Printf(TEXT("single frames: %s (%d x %d%s)"), *(Rec.Folder / TEXT("frame_000.png ...")), Rec.Last.Width, Rec.Last.Height,
+		bSpread ? TEXT("; those of the one picture, numbered by their place in the video") : TEXT("")));
+	CompressShown(Sheet, OutJpeg);
 }
 
 TSharedRef<IModelContextProtocolTool> AGE::Mcp::CreateCaptureTool()

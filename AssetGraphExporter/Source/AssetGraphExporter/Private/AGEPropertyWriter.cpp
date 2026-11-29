@@ -44,7 +44,8 @@ namespace
 	FString ExportAsText(const FProperty& Property, const void* Value, const UObject* Owner)
 	{
 		FString Text;
-		Property.ExportText_Direct(Text, Value, nullptr, const_cast<UObject*>(Owner), PPF_None);
+		// Not ExportText_Direct: with no default to compare with, it writes nothing for false, 0 and other zero values.
+		Property.ExportTextItem_Direct(Text, Value, nullptr, const_cast<UObject*>(Owner), PPF_None);
 		return Text;
 	}
 

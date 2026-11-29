@@ -54,6 +54,7 @@ Version 2: `blueprint.variables[].default` changed from a string to a JSON value
   "blueprint": { },                // section added by a handler (Blueprint / AnimBlueprint)
   "stateTree": { },                // 〃 (StateTree)
   "niagara": { },                  // 〃 (Niagara System)
+  "customizableObject": { },       // 〃 (Customizable Object of the Mutable plugin)
   "warnings": [ "..." ]            // problems that didn't stop the export
 }
 ```
@@ -272,3 +273,11 @@ Each stack has one output node (by usage: emitter and particle spawn/update, eve
 - `defaults` and `inactive` are built with the input-list functions of the engine's stack code (`FNiagaraStackGraphUtilities::GetStackFunctionInputs`, `GetStackFunctionStaticSwitchPins`). Inputs hidden by the current switch values are not put in `defaults`.
 - Enum values are written with their internal name (`NewEnumerator1`), plus the name shown in the editor as `displayName` when it differs.
 - The `CachedChangeId` of function call nodes changes every time the asset is loaded, so it is left out of the graph. That way the same asset always gives the same JSON.
+
+### `customizableObject`
+
+The node graph of a Customizable Object (Mutable plugin), in the "Graphs, nodes, pins" format above. It is found through reflection (`UCustomizableObject::Source`), so the exporter does not depend on the Mutable plugin.
+
+```jsonc
+"customizableObject": { "graphs": [ { "name": "...", "kind": "Source", "nodes": [ ... ] } ] }
+```

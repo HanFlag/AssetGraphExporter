@@ -57,7 +57,7 @@ and do not ask them to type engine commands.
 | Which Blueprint nodes use this C++ class / function / property (before renaming or removing it) | `age_find_usages` |
 | What changed between git revisions, or since the last commit | `age_diff` |
 | What is where in the open level: actors in a box or radius, their location, bounds and mesh; property values and component attachment; `world: "pie"` for the running play session (editor only) | `age_level_actors` |
-| An animation's length, frames and bone tracks; bones' component-space positions over time and peak speed; two animations compared | `age_anim_overview` |
+| An animation's length, frames and bone tracks; bones' component-space positions over time and peak speed; two animations compared; a blend space's axes and samples | `age_anim_overview` |
 | The last lines of the output log by category and regular expression, e.g. after a play session | `age_log` |
 | See it with your own eyes or show the user: the viewport (the game during play), an editor window, an asset's editor, or meshes in a preview scene; several frames come back as one picture, the user gets an mp4 | `age_capture` |
 | The Asset Manager's primary asset types, what each scans, and the ids it found | `age_primary_assets` |

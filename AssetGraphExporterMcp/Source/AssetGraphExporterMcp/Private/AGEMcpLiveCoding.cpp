@@ -167,6 +167,13 @@ bool AGE::Mcp::HasIgnoredLiveCodingLayoutChange()
 	return McpLiveCodingDetail::bLayoutIgnored;
 }
 
+TArray<FString> AGE::Mcp::ProjectHeadersChangedSinceStart()
+{
+	TArray<FString> Headers = McpLiveCodingDetail::FindHeadersWrittenAfter(McpLiveCodingDetail::StartUtc).Array();
+	Headers.Sort();
+	return Headers;
+}
+
 void AGE::Mcp::LiveCoding::AppendStatus(TArray<FString>& Lines)
 {
 	using namespace McpLiveCodingDetail;

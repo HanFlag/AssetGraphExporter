@@ -13,6 +13,9 @@ namespace AGE::Mcp
 	 */
 	ASSETGRAPHEXPORTERMCP_API bool HasIgnoredLiveCodingLayoutChange();
 
+	/** Project headers (.h under the Source folders of the project and its plugins) written since the editor started, relative to the project folder, sorted. */
+	ASSETGRAPHEXPORTERMCP_API TArray<FString> ProjectHeadersChangedSinceStart();
+
 	/** When a console command of this name exists (the editing plugin adds it), the layout warning offers a button that runs it. */
 	inline constexpr const TCHAR* RebuildAndRestartCommand = TEXT("AGE.RebuildAndRestart");
 }

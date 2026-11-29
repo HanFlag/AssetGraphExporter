@@ -52,7 +52,7 @@ Compared with the built-in Unreal MCP on the same assets (details in [ROADMAP.md
 | `age_diff` | Differences between an older git revision and now |
 | `age_find_assets` · `age_get_asset` | Find assets, pull out part of the structure JSON |
 | `age_level_actors` | What is where in the open level: the actors in a box or radius with location, rotation, scale, bounds and mesh, values and component attachment; also the running play session (editor only) |
-| `age_anim_overview` | An animation's length, frames and bone tracks; chosen bones' positions over time and peak speed; compare two animations |
+| `age_anim_overview` | An animation's length, frames and bone tracks; chosen bones' positions over time and peak speed; compare two animations; a blend space's axes and samples |
 | `age_log` | The last lines of the output log, by category and regular expression |
 | `age_status` · `age_shutdown` | Check status (including whether an editing plugin is installed), stop the background server |
 | `age_open_window` | Open the window that shows what the AI is doing |

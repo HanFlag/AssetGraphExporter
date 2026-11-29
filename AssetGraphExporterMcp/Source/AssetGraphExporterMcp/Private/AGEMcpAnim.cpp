@@ -7,6 +7,8 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimSequenceBase.h"
+#include "Animation/BlendSpace.h"
+#include "Animation/BlendSpace1D.h"
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -42,10 +44,15 @@ namespace AGE::McpAnimDetail
 		return Text;
 	}
 
-	UAnimSequenceBase* LoadAnimation(const FString& Path, FString& OutError)
+	UObject* LoadAsset(const FString& Path)
 	{
 		const FString ObjectPath = Path.Contains(TEXT(".")) ? Path : FString::Printf(TEXT("%s.%s"), *Path, *FPackageName::GetShortName(Path));
-		UObject* Object = LoadObject<UObject>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		return LoadObject<UObject>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+
+	UAnimSequenceBase* LoadAnimation(const FString& Path, FString& OutError)
+	{
+		UObject* Object = LoadAsset(Path);
 		UAnimSequenceBase* Animation = Cast<UAnimSequenceBase>(Object);
 		if (!Animation)
 		{
@@ -130,6 +137,33 @@ namespace AGE::McpAnimDetail
 					Segment.LoopingCount != 1 ? *FString::Printf(TEXT(", %d loops"), Segment.LoopingCount) : TEXT("")));
 			}
 			Lines.Add(FString::Printf(TEXT("slot %s: %s"), *Slot.SlotName.ToString(), Segments.IsEmpty() ? TEXT("(empty)") : *FString::Join(Segments, TEXT("; "))));
+		}
+		return Lines;
+	}
+
+	/** A blend space has no pose of its own: its axes, and the animations it blends with where each sits on them. */
+	TArray<FString> BlendSpaceLines(const UBlendSpace& BlendSpace)
+	{
+		const USkeleton* Skeleton = BlendSpace.GetSkeleton();
+		const int32 Axes = BlendSpace.IsA<UBlendSpace1D>() ? 1 : 2;
+		TArray<FString> Lines;
+		Lines.Add(FString::Printf(TEXT("%s (%s): %d axes, %d samples, skeleton %s"), *BlendSpace.GetPackage()->GetName(), *BlendSpace.GetClass()->GetName(), Axes,
+			BlendSpace.GetNumberOfBlendSamples(), Skeleton ? *Skeleton->GetPackage()->GetName() : TEXT("(none)")));
+		TArray<FString> AxisNames;
+		for (int32 Axis = 0; Axis < Axes; ++Axis)
+		{
+			const FBlendParameter& Parameter = BlendSpace.GetBlendParameter(Axis);
+			AxisNames.Add(Parameter.DisplayName);
+			Lines.Add(FString::Printf(TEXT("axis %s: %s from %g to %g, %d grid divisions%s%s"), Axis == 0 ? TEXT("X") : TEXT("Y"), *Parameter.DisplayName, Parameter.Min, Parameter.Max,
+				Parameter.GridNum, Parameter.bSnapToGrid ? TEXT(", snap to grid") : TEXT(""), Parameter.bWrapInput ? TEXT(", wraps around") : TEXT("")));
+		}
+		Lines.Add(FString::Printf(TEXT("samples at (%s):"), *FString::Join(AxisNames, TEXT(", "))));
+		for (const FBlendSample& Sample : BlendSpace.GetBlendSamples())
+		{
+			const FString Where = Axes == 1 ? FString::Printf(TEXT("%g"), Sample.SampleValue.X) : FString::Printf(TEXT("(%g, %g)"), Sample.SampleValue.X, Sample.SampleValue.Y);
+			Lines.Add(FString::Printf(TEXT("%s: %s%s%s%s"), *Where, Sample.Animation ? *Sample.Animation->GetPackage()->GetName() : TEXT("(none)"),
+				Sample.RateScale != 1.f ? *FString::Printf(TEXT(", rate %g"), Sample.RateScale) : TEXT(""), Sample.bMirror ? TEXT(", mirrored") : TEXT(""),
+				Sample.bUseSingleFrameForBlending ? *FString::Printf(TEXT(", frame %u only"), Sample.FrameIndexToSample) : TEXT("")));
 		}
 		return Lines;
 	}
@@ -326,6 +360,16 @@ AGE::Mcp::FAnimOverviewAnswer AGE::Mcp::AnimOverview(const FJsonObject& Argument
 			return { TEXT("'compare' works with one animation in 'asset', not a folder."), true };
 		}
 		return FolderOverview(Path, Bones);
+	}
+	if (const UBlendSpace* BlendSpace = Cast<UBlendSpace>(LoadAsset(Path)))
+	{
+		TArray<FString> Lines = BlendSpaceLines(*BlendSpace);
+		if (!Bones.IsEmpty() || !ComparePath.IsEmpty())
+		{
+			Lines.Add(TEXT("A blend space has no pose of its own, so 'bones' and 'compare' take one of its sample animations as 'asset'."));
+			return { FString::Join(Lines, TEXT("\n")), true };
+		}
+		return { FString::Join(Lines, TEXT("\n")), false };
 	}
 	const UAnimSequenceBase* Animation = LoadAnimation(Path, Error);
 	const UAnimSequenceBase* Other = Animation && !ComparePath.IsEmpty() ? LoadAnimation(ComparePath, Error) : nullptr;

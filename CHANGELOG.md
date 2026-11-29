@@ -34,6 +34,7 @@
 - Exports: values written as the engine's text (structs such as GUIDs and gameplay tags, map keys other than strings and names, delegates) are no longer empty when they are false, 0 or another zero value. For example, a map keyed by an enum lost the name of its first entry.
 - Customizable Objects of the Mutable plugin export their node graph in a `customizableObject` section (nodes, pins and links, as any graph). The graph is found through reflection, so the Mutable plugin is not a dependency and stays off in projects that do not use it.
 - `age_get_asset`: a `select` path into values that all equal their defaults (which are not written) now returns them as `full: true` would, with a note, instead of an error.
+- `age_anim_overview` reads blend spaces (1D, 2D and aim offsets): each axis's name, range and grid, and each sample's animation and place on the axes, with its rate scale.
 
 ## 0.3.1 (beta) — 2026-11-03
 

@@ -368,6 +368,43 @@ TSharedPtr<FJsonValue> FAGEPropertyWriter::WriteValue(const FProperty& Property,
 		{
 			Items.Add(WriteValue(*ArrayProperty->Inner, Helper.GetRawPtr(Index), nullptr, Owner));
 		}
+		// A field one element leaves out as equal to the struct's default, while others write it, would read as missing (a blend space sample
+		// at 0,0 without a position): in a list of structs such a field is written in every element.
+		const FStructProperty* ElementProperty = CastField<FStructProperty>(ArrayProperty->Inner);
+		if (Context.bDiffOnly && ElementProperty)
+		{
+			TSet<FString> Written;
+			for (const TSharedPtr<FJsonValue>& Item : Items)
+			{
+				const TSharedPtr<FJsonObject>* Fields = nullptr;
+				if (Item->TryGetObject(Fields))
+				{
+					for (const TPair<FString, TSharedPtr<FJsonValue>>& Field : (*Fields)->Values)
+					{
+						if (!Field.Key.StartsWith(TEXT("$")))
+						{
+							Written.Add(Field.Key);
+						}
+					}
+				}
+			}
+			for (int32 Index = 0; Index < Items.Num() && !Written.IsEmpty(); ++Index)
+			{
+				const TSharedPtr<FJsonObject>* Fields = nullptr;
+				if (!Items[Index]->TryGetObject(Fields))
+				{
+					continue;
+				}
+				for (TFieldIterator<FProperty> It(ElementProperty->Struct); It; ++It)
+				{
+					const FString Key = It->GetAuthoredName();
+					if (Written.Contains(Key) && !(*Fields)->HasField(Key))
+					{
+						(*Fields)->SetField(Key, WriteValue(**It, It->ContainerPtrToValuePtr<void>(Helper.GetRawPtr(Index)), nullptr, Owner));
+					}
+				}
+			}
+		}
 		return MakeShared<FJsonValueArray>(Items);
 	}
 	if (const FSetProperty* SetProperty = CastField<FSetProperty>(&Property))

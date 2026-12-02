@@ -22,6 +22,9 @@ public class AssetGraphExporter : ModuleRules
 			"UnrealEd",
 			"BlueprintGraph",
 			"AnimGraph",
+			// Materials: shader statistics as the material editor counts them (UMaterialEditingLibrary::GetStatistics).
+			"MaterialEditor",
+			"RHI",
 		});
 	}
 }

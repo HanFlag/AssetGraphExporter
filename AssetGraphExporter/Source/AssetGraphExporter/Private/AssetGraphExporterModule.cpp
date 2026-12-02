@@ -4,6 +4,7 @@
 #include "AGECustomizableObjectHandler.h"
 #include "AGEHandlerRegistry.h"
 #include "AGELog.h"
+#include "AGEMaterialHandler.h"
 #include "AGESkeletonHandler.h"
 #include "Modules/ModuleManager.h"
 
@@ -18,6 +19,7 @@ public:
 		FAGEHandlerRegistry::Get().Register(MakeShared<FAGEAnimBlueprintHandler>());
 		FAGEHandlerRegistry::Get().Register(MakeShared<FAGESkeletonHandler>());
 		FAGEHandlerRegistry::Get().Register(MakeShared<FAGECustomizableObjectHandler>());
+		FAGEHandlerRegistry::Get().Register(MakeShared<FAGEMaterialHandler>());
 	}
 
 	virtual void ShutdownModule() override
@@ -26,6 +28,7 @@ public:
 		FAGEHandlerRegistry::Get().Unregister(TEXT("AnimBlueprint"));
 		FAGEHandlerRegistry::Get().Unregister(TEXT("Skeleton"));
 		FAGEHandlerRegistry::Get().Unregister(TEXT("CustomizableObject"));
+		FAGEHandlerRegistry::Get().Unregister(TEXT("Material"));
 	}
 };
 

@@ -53,6 +53,7 @@ and do not ask them to type engine commands.
 | StateTree: states, conditions, tasks, transitions / exact bindings | `age_statetree_overview` / `age_statetree_bindings` |
 | Niagara: outline first (stacks incl. simulation stages, module names); `emitter` for one emitter with module inputs, `full` for all | `age_niagara_overview` |
 | Raw structure or one part of any asset; `details: true` adds each value's Details-panel name and section | `age_get_asset` with `select` |
+| A material's or material instance's shader cost (instructions, samplers, texture samples, interpolators; an instance next to its parent) | `age_get_asset` with `select: "shaderStats"` (editor open; waits for the shader compile) |
 | What does this asset use, what uses it | `age_references` |
 | Which Blueprint nodes use this C++ class / function / property (before renaming or removing it) | `age_find_usages` |
 | What changed between git revisions, or since the last commit | `age_diff` |

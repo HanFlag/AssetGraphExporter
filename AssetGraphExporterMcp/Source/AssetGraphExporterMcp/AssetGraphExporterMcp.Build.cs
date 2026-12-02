@@ -38,6 +38,9 @@ public class AssetGraphExporterMcp : ModuleRules
 			"AdvancedPreviewScene",
 			// Recordings of the level viewport from the frames the editor presents (FFrameGrabber).
 			"MovieSceneCapture",
+			// age_capture "graph": a graph drawn off screen (SGraphPanel) into a render target (FWidgetRenderer).
+			"GraphEditor",
+			"UMG",
 		});
 
 		// age_capture writes mp4 videos with the encoder that comes with Windows (Media Foundation).

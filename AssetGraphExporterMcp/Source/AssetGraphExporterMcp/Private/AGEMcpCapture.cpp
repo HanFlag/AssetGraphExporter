@@ -2,6 +2,7 @@
 
 #include "AGEMcpCapture.h"
 #include "AGECapture.h"
+#include "AGEMcpGraphPicture.h"
 #include "AGEMcpPreview.h"
 #include "AGEMcpToolLog.h"
 #include "AGEMcpVideo.h"
@@ -507,6 +508,10 @@ namespace AGE::McpCaptureDetail
 				"target \"window\": an editor window as the user sees it (with 'title', the window whose title contains that text; otherwise the active one). "
 				"target an asset path: that asset's editor, opened or brought forward first (a Blueprint or other graph, a mesh, an animation preview). "
 				"Opening an editor can bring up an engine dialog (seen with an engine default material) that holds this call until the user closes it. "
+				"target an asset path with 'graph': one whole graph of that asset drawn off screen at 1:1 zoom as its editor shows it, with no editor opened and no mouse "
+				"(a Blueprint's \"EventGraph\" or a function, an Anim Blueprint's \"AnimGraph\", a state machine or a state as \"Locomotion/Idle\", "
+				"a material's expressions with \"graph\":\"\" (an asset with one graph); a wrong name lists the graphs). The file keeps the whole graph (up to 8192 pixels on its longer side, "
+				"a larger graph made 2 to 8 times smaller); your picture is fitted into 'size'. "
 				"target \"preview\": 'assets' (static and skeletal meshes) drawn side by side in a scene of their own, as an asset editor's preview shows them, with no editor opened and the open map untouched; "
 				"'yaw' and 'pitch' place the camera, 'animation' and 'time' pose the skeletal meshes (with frames above 1, 'interval' is animation time, so the pictures show the animation over time at once; "
 				"'animation' alone uses its preview mesh). "
@@ -533,6 +538,7 @@ namespace AGE::McpCaptureDetail
 			Properties->SetField(TEXT("yaw"), Property(TEXT("number"), TEXT("With target \"preview\": where the camera stands around the assets, in degrees. 0 looks at the side facing +Y (a character's front), 90 at the side facing -X, 180 at the back. Default 30.")));
 			Properties->SetField(TEXT("pitch"), Property(TEXT("number"), TEXT("With target \"preview\": how far the camera is above the horizon, in degrees (90 looks straight down). Default 15.")));
 			Properties->SetField(TEXT("title"), Property(TEXT("string"), TEXT("With target \"window\": part of the window's title.")));
+			Properties->SetField(TEXT("graph"), Property(TEXT("string"), TEXT("With an asset path as target: the graph to draw whole, off screen (its name or the end of its path, e.g. \"EventGraph\", \"Locomotion/Idle\"; \"\" for an asset with one graph such as a material).")));
 			Properties->SetField(TEXT("frames"), Property(TEXT("integer"), TEXT("How many pictures, default 1, at most 600 (with target \"preview\", 60). For a smooth video, interval 0.033 (30 a second).")));
 			Properties->SetField(TEXT("interval"), Property(TEXT("number"), TEXT("Seconds between pictures, default 0.2. frames x interval is at most 20 s.")));
 			Properties->SetField(TEXT("size"), Property(TEXT("integer"), TEXT("Longest side in pixels of the image returned to you and of the frames, default 1024, at most 1568. A single picture's file keeps its full size.")));
@@ -554,7 +560,7 @@ namespace AGE::McpCaptureDetail
 				AGE::Mcp::RecordExternalToolCall(TEXT("age_capture"), Arguments, Result, 0.0);
 				OnComplete(Result);
 			};
-			if (ActiveCapture().IsValid() || AGE::Mcp::IsPreviewRunning())
+			if (ActiveCapture().IsValid() || AGE::Mcp::IsPreviewRunning() || AGE::Mcp::IsGraphPictureRunning())
 			{
 				Refuse(TEXT("Another age_capture is still taking pictures. Nothing new was started."));
 				return;
@@ -617,6 +623,33 @@ namespace AGE::McpCaptureDetail
 				};
 				FString Error;
 				if (!AGE::Mcp::RenderPreview(Request, Done, Error))
+				{
+					Refuse(Error + TEXT(" Nothing was captured."));
+				}
+				return;
+			}
+
+			if (Arguments.HasField(TEXT("graph")))
+			{
+				if (Frames != 1 || !GEditor || IsRunningCommandlet())
+				{
+					Refuse(TEXT("A graph picture is one picture ('frames' 1) drawn by the editor, so it needs the project open in the Unreal editor. Nothing was captured."));
+					return;
+				}
+				const double Start = FPlatformTime::Seconds();
+				FString GraphName;
+				Arguments.TryGetStringField(TEXT("graph"), GraphName);
+				const int32 Size = FMath::Clamp(LongSide, 64, MaxLongSide);
+				const auto Done = [Kept = MakeShared<FJsonObject>(Arguments), OnComplete, Start, Size, bImage](FFrame Picture, const FString& Name, const FString& Error)
+				{
+					const FModelContextProtocolToolResult Result = Error.IsEmpty()
+						? FramesResult({ MoveTemp(Picture) }, 1.0, Size, bImage, { FString::Printf(TEXT("Picture of %s."), *Name) })
+						: MakeErrorResult(Error + TEXT(" Nothing was captured."));
+					AGE::Mcp::RecordExternalToolCall(TEXT("age_capture"), *Kept, Result, (FPlatformTime::Seconds() - Start) * 1000.0);
+					OnComplete(Result);
+				};
+				FString Error;
+				if (!AGE::Mcp::RenderGraphPicture(Target.TrimStartAndEnd(), GraphName, Done, Error))
 				{
 					Refuse(Error + TEXT(" Nothing was captured."));
 				}

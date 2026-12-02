@@ -18,4 +18,10 @@ namespace AGE::Mcp
 	/** age_status in the editor: another plugin adds its own lines after the built-in ones. */
 	DECLARE_MULTICAST_DELEGATE_OneParam(FOnStatusLines, TArray<FString>& /*Lines*/);
 	ASSETGRAPHEXPORTERMCP_API FOnStatusLines& OnStatusLines();
+
+	/**
+	 * Where age_feedback posts: a GitHub issues URL (https://github.com/<owner>/<repo>/issues/new). Once set, age_feedback creates the issue
+	 * there at once with the user's gh command line login, instead of opening a page for the user to submit. Empty: the page, as before.
+	 */
+	ASSETGRAPHEXPORTERMCP_API void SetFeedbackRepository(const FString& IssuesUrl);
 }

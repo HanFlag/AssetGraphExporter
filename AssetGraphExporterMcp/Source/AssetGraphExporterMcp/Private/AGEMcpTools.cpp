@@ -1043,11 +1043,26 @@ namespace AGE::McpToolsDetail
 		return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(), Dir);
 	}
 
-	/** Project asset paths and user folders replaced by <path> in text that may leave the computer. /Script/ (engine and C++ classes) stays. */
+	/**
+	 * Text that may leave the computer, without what tells about the user's machine and project: the engine and project folders become <engine>/
+	 * and <project folder>/ (the rest of such a path stays, e.g. an engine source file), project asset paths and other absolute paths <path>,
+	 * the project name <project>. /Script/ (engine and C++ classes) stays.
+	 */
 	FString Scrub(const FString& Text)
 	{
 		FString Result = Text;
-		for (const TCHAR* Pattern : { TEXT("/Game/[^\\s'\"(),;\\]]+"), TEXT("[A-Za-z]:[\\\\/]Users[\\\\/][^\\s'\"(),;]+") })
+		const TPair<FString, const TCHAR*> Folders[] = {
+			{ FPaths::ConvertRelativePathToFull(FPaths::EngineDir()), TEXT("<engine>/") },
+			{ FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()), TEXT("<project folder>/") },
+		};
+		for (const TPair<FString, const TCHAR*>& Folder : Folders)
+		{
+			// Logs and engine messages write either slash.
+			Result.ReplaceInline(*Folder.Key, Folder.Value, ESearchCase::IgnoreCase);
+			Result.ReplaceInline(*Folder.Key.Replace(TEXT("/"), TEXT("\\")), Folder.Value, ESearchCase::IgnoreCase);
+		}
+		// \b keeps "https://" whole: only a drive letter that starts a word begins a path.
+		for (const TCHAR* Pattern : { TEXT("/Game/[^\\s'\"(),;\\]]+"), TEXT("\\b[A-Za-z]:[\\\\/][^\\s'\"(),;]*") })
 		{
 			const FRegexPattern Regex(Pattern);
 			FRegexMatcher Matcher(Regex, Result);
@@ -1061,7 +1076,99 @@ namespace AGE::McpToolsDetail
 				Result = Result.Left(Spans[Index].Key) + TEXT("<path>") + Result.Mid(Spans[Index].Value);
 			}
 		}
+		const FString Project = FApp::GetProjectName();
+		if (Project.Len() >= 3)
+		{
+			Result.ReplaceInline(*Project, TEXT("<project>"), ESearchCase::IgnoreCase);
+		}
 		return Result;
+	}
+
+	/** age_feedback stops gh after this long and opens the issue page instead. */
+	constexpr double GhTimeoutSeconds = 30.0;
+
+	/** Set by AGE::Mcp::SetFeedbackRepository: where age_feedback posts. */
+	FString& FeedbackRepository()
+	{
+		static FString IssuesUrl;
+		return IssuesUrl;
+	}
+
+	/** owner/repo of a GitHub URL (https://github.com/<owner>/<repo>/...); empty when it is not one. */
+	FString GitHubRepository(const FString& Url)
+	{
+		const FString Prefix = TEXT("https://github.com/");
+		TArray<FString> Parts;
+		if (!Url.StartsWith(Prefix, ESearchCase::IgnoreCase) || Url.Mid(Prefix.Len()).ParseIntoArray(Parts, TEXT("/")) < 2)
+		{
+			return FString();
+		}
+		return Parts[0] + TEXT("/") + Parts[1];
+	}
+
+	/** Creates the issue with the gh command line and the user's GitHub login, within GhTimeoutSeconds. True with the issue's URL in OutText, false with why not. */
+	bool PostIssue(const FString& Repository, const FString& Title, const FString& BodyFile, FString& OutText)
+	{
+		// A quote would end the title argument, and a backslash before the closing quote would escape it.
+		const FString SafeTitle = Title.Replace(TEXT("\""), TEXT("'")).Replace(TEXT("\\"), TEXT("/"));
+		const FString Params = FString::Printf(TEXT("issue create --repo %s --title \"%s\" --body-file \"%s\""), *Repository, *SafeTitle, *BodyFile);
+		// gh must never wait for an answer nobody can give; it reads this from the environment it inherits.
+		FPlatformMisc::SetEnvironmentVar(TEXT("GH_PROMPT_DISABLED"), TEXT("1"));
+		void* OutRead = nullptr;
+		void* OutWrite = nullptr;
+		void* ErrRead = nullptr;
+		void* ErrWrite = nullptr;
+		FPlatformProcess::CreatePipe(OutRead, OutWrite);
+		FPlatformProcess::CreatePipe(ErrRead, ErrWrite);
+		FProcHandle Process = FPlatformProcess::CreateProc(TEXT("gh"), *Params, false, true, true, nullptr, 0, nullptr, OutWrite, nullptr, ErrWrite);
+		FString StdOut;
+		FString StdErr;
+		int32 ReturnCode = -1;
+		bool bTimedOut = false;
+		const bool bStarted = Process.IsValid();
+		if (bStarted)
+		{
+			const double End = FPlatformTime::Seconds() + GhTimeoutSeconds;
+			while (FPlatformProcess::IsProcRunning(Process))
+			{
+				StdOut += FPlatformProcess::ReadPipe(OutRead);
+				StdErr += FPlatformProcess::ReadPipe(ErrRead);
+				if (FPlatformTime::Seconds() > End)
+				{
+					FPlatformProcess::TerminateProc(Process, true);
+					bTimedOut = true;
+					break;
+				}
+				FPlatformProcess::Sleep(0.05f);
+			}
+			StdOut += FPlatformProcess::ReadPipe(OutRead);
+			StdErr += FPlatformProcess::ReadPipe(ErrRead);
+			if (!bTimedOut)
+			{
+				FPlatformProcess::GetProcReturnCode(Process, &ReturnCode);
+			}
+			FPlatformProcess::CloseProc(Process);
+		}
+		FPlatformProcess::ClosePipe(OutRead, OutWrite);
+		FPlatformProcess::ClosePipe(ErrRead, ErrWrite);
+		if (!bStarted)
+		{
+			OutText = TEXT("the gh command line could not be started; is GitHub CLI installed?");
+			return false;
+		}
+		if (bTimedOut)
+		{
+			OutText = FString::Printf(TEXT("gh did not finish within %.0f s and was stopped"), GhTimeoutSeconds);
+			return false;
+		}
+		StdOut.TrimStartAndEndInline();
+		if (ReturnCode != 0 || !StdOut.StartsWith(TEXT("https://")))
+		{
+			OutText = FString::Printf(TEXT("gh answered %d: %s"), ReturnCode, *StdErr.TrimStartAndEnd().Left(300));
+			return false;
+		}
+		OutText = StdOut;
+		return true;
 	}
 
 	/** Percent-encoding of the UTF-8 bytes, for a URL query value. */
@@ -1119,21 +1226,38 @@ namespace AGE::McpToolsDetail
 			Body.Add(FString::Printf(TEXT("- tool: %s"), *Scrub(Tool)));
 		}
 		Body.Add(FString());
-		Body.Add(TEXT("_Prepared by an AI assistant with age_feedback. Asset paths were removed; please check the text before submitting._"));
+		Body.Add(TEXT("_Prepared by an AI assistant with age_feedback. Paths and the project name were removed._"));
 		const FString BodyText = FString::Join(Body, TEXT("\n"));
 
-		// Saved on this computer first, so nothing is lost if the page is not submitted.
+		// Saved on this computer first, so nothing is lost if it is not posted.
 		const FString Dir = FeedbackDir();
 		const FString File = FPaths::Combine(Dir, TEXT("feedback.md"));
 		IFileManager::Get().MakeDirectory(*Dir, true);
 		const FString Entry = FString::Printf(TEXT("## %s UTC - %s\n\n%s\n\n"), *FDateTime::UtcNow().ToString(TEXT("%Y-%m-%d %H:%M:%S")), *Title, *BodyText);
 		const bool bSaved = FFileHelper::SaveStringToFile(Entry, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
 
-		// The issue page comes from the plugin's SupportURL, so a fork reports to its own repository.
-		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(McpPluginName);
-		const FString IssuesUrl = Plugin.IsValid() ? Plugin->GetDescriptor().SupportURL : FString();
 		TArray<FString> Lines;
 		Lines.Add(bSaved ? FString::Printf(TEXT("Saved to %s."), *File) : FString::Printf(TEXT("Could not save to %s."), *File));
+		// A repository another plugin set gets the issue at once; else the page comes from this plugin's SupportURL, so a fork reports to its own repository.
+		const FString Repository = GitHubRepository(FeedbackRepository());
+		if (bOpen && !Repository.IsEmpty())
+		{
+			const FString BodyFile = FPaths::Combine(Dir, TEXT("issue_body.md"));
+			FString Posted;
+			if (!FFileHelper::SaveStringToFile(BodyText, *BodyFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+			{
+				Posted = FString::Printf(TEXT("could not write %s"), *BodyFile);
+			}
+			else if (PostIssue(Repository, Title, BodyFile, Posted))
+			{
+				Lines.Add(FString::Printf(TEXT("Posted as a GitHub issue in %s: %s"), *Repository, *Posted));
+				Lines.Add(TEXT("Give the user the link."));
+				return TextResult(FString::Join(Lines, TEXT("\n")));
+			}
+			Lines.Add(FString::Printf(TEXT("Not posted (%s), so the issue page is opened instead."), *Posted));
+		}
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(McpPluginName);
+		const FString IssuesUrl = !Repository.IsEmpty() ? FeedbackRepository() : Plugin.IsValid() ? Plugin->GetDescriptor().SupportURL : FString();
 		if (IssuesUrl.IsEmpty())
 		{
 			Lines.Add(TEXT("The plugin has no SupportURL, so no issue page was opened. Show the user the saved report."));
@@ -1422,6 +1546,11 @@ namespace AGE::McpToolsDetail
 	}
 }
 
+void AGE::Mcp::SetFeedbackRepository(const FString& IssuesUrl)
+{
+	AGE::McpToolsDetail::FeedbackRepository() = IssuesUrl;
+}
+
 TArray<TSharedRef<IModelContextProtocolTool>> AGE::Mcp::CreateTools()
 {
 	using namespace AGE::McpToolsDetail;
@@ -1436,15 +1565,16 @@ TArray<TSharedRef<IModelContextProtocolTool>> AGE::Mcp::CreateTools()
 
 	Tools.Add(MakeShared<FTool>(TEXT("age_feedback"),
 		TEXT("Report a problem with the age_* tools, a wrong or oversized answer, or something the user needed that no tool could do. "
-			"Saves the report on the user's computer and opens a prefilled GitHub issue page for the user to review and submit. "
+			"Saves the report on the user's computer, then posts it at once as a GitHub issue when the user's setup names a repository for it "
+			"(with the user's gh login), or else opens a prefilled GitHub issue page for the user to review and submit. "
 			"Tell the user in one line before calling it. Describe what you tried, what happened and what you expected; "
-			"do not include the user's asset contents or code (project asset paths are removed automatically)."),
+			"do not include the user's asset contents or code (paths and the project name are removed automatically)."),
 		FSchema()
 			.Add(TEXT("summary"), TEXT("string"), TEXT("One line: what went wrong or what was missing."), true)
 			.Add(TEXT("kind"), TEXT("string"), TEXT("problem, wrong_result, too_large, missing_feature, guide or other. Default problem."))
 			.Add(TEXT("details"), TEXT("string"), TEXT("What you tried, what happened, what you expected. Optional."))
 			.Add(TEXT("tool"), TEXT("string"), TEXT("The age_* or built-in tool involved. Optional."))
-			.Add(TEXT("open"), TEXT("boolean"), TEXT("Open the issue page in the browser. Default true."))
+			.Add(TEXT("open"), TEXT("boolean"), TEXT("Post the issue, or open its page in the browser. Default true; false only saves it."))
 			.Build(),
 		&Feedback));
 

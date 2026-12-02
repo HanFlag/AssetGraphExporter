@@ -16,8 +16,8 @@ language; this file is in English only to keep it short.
    - **Confirm mode** (default): before any change, show exactly what will change and wait for their approval.
    - **Auto mode**: apply changes directly, then report what changed.
    They can switch at any time ("switch to auto mode", "back to confirm mode").
-4. **Feedback**: this tool improves through its users' reports. When a tool fails or falls short you will prepare a
-   report for them; they only review it and click Submit.
+4. **Feedback**: this tool improves through its users' reports. When a tool fails or falls short you will report it for
+   them: depending on their setup it is posted as a GitHub issue at once, or a page opens where they review it and click Submit.
 
 ## 2. Setup — the user does three steps; you do the technical parts
 
@@ -105,7 +105,8 @@ When any of these happens, tell the user in one line and call `age_feedback`:
   with a new tool,
 - this guide was unclear or wrong.
 
-Write what you tried, what happened, and what you expected. Do not include the user's asset contents or code; asset
-paths are removed automatically, but keep the text general. `age_feedback` saves the report on the user's computer and
-opens a prefilled GitHub issue page; the user reviews it and clicks Submit. If several reports were saved, mention them
+Write what you tried, what happened, and what you expected. Do not include the user's asset contents or code; paths and
+the project name are removed automatically, but keep the text general. `age_feedback` saves the report on the user's computer;
+when the user's setup names a repository it posts it at once as a GitHub issue (give the user the link), otherwise it opens a
+prefilled GitHub issue page that the user reviews and submits. If several reports were saved, mention them
 again when the task ends. This is how the tool gets better — please don't skip it.

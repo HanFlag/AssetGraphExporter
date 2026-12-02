@@ -25,6 +25,15 @@ namespace AGE::Mcp
 		int32 Size = 1024;
 	};
 
-	/** Game thread, with the editor open. False with OutError when an asset is missing or of another kind, or the picture could not be read back. */
-	bool RenderPreview(const FPreviewRequest& Request, TArray<FCaptureFrame>& OutFrames, FString& OutName, FString& OutError);
+	/** The pictures with what they show, or an error (and no pictures) when one could not be read back. */
+	using FPreviewDone = TFunction<void(TArray<FCaptureFrame> Frames, const FString& Name, const FString& Error)>;
+
+	/**
+	 * Game thread, with the editor open. The first picture is drawn now; each further one in a later frame of the editor, so OnDone may come after this returns.
+	 * False with OutError, and no OnDone, when an asset is missing or of another kind, or the first picture could not be read back.
+	 */
+	bool RenderPreview(const FPreviewRequest& Request, FPreviewDone OnDone, FString& OutError);
+
+	/** Whether a preview is still drawing its pictures. */
+	bool IsPreviewRunning();
 }

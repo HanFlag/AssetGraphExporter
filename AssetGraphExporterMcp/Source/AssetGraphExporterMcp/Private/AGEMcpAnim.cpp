@@ -353,7 +353,10 @@ AGE::Mcp::FAnimOverviewAnswer AGE::Mcp::AnimOverview(const FJsonObject& Argument
 		return { TEXT("'step' is in seconds and must be above 0."), true };
 	}
 
-	if (!Path.Contains(TEXT(".")) && !FPackageName::DoesPackageExist(Path))
+	// A new asset not saved yet has no file but is in memory: it is an asset, not a folder.
+	// One deleted in this editor session stays in memory too, no longer an asset.
+	const UObject* Unsaved = Path.Contains(TEXT(".")) ? nullptr : FindObject<UObject>(nullptr, *FString::Printf(TEXT("%s.%s"), *Path, *FPackageName::GetShortName(Path)));
+	if (!Path.Contains(TEXT(".")) && !FPackageName::DoesPackageExist(Path) && !(Unsaved && Unsaved->IsAsset()))
 	{
 		if (!ComparePath.IsEmpty())
 		{

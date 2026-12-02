@@ -10,7 +10,10 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "ContentStreaming.h"
+#include "Containers/Ticker.h"
+#include "Editor.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/SkinnedAssetCommon.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Misc/PackageName.h"
@@ -57,9 +60,86 @@ namespace AGE::McpPreviewDetail
 		}
 		return true;
 	}
+
+	const TCHAR* const ReadBackError = TEXT("The preview was drawn but its picture could not be read back from the graphics card.");
+
+	void PoseAt(const TArray<USkeletalMeshComponent*>& Posed, double Time)
+	{
+		for (USkeletalMeshComponent* Component : Posed)
+		{
+			// Without a tick function the pose is worked out here and now, not on a worker thread.
+			Component->SetPosition(static_cast<float>(Time), /*bFireNotifies=*/false);
+			Component->TickAnimation(0.0f, /*bNeedsValidRootMotion=*/false);
+			Component->RefreshBoneTransforms();
+			Component->UpdateBounds();
+		}
+	}
+
+	/** A preview drawing its pictures. */
+	struct FPreviewSession
+	{
+		~FPreviewSession()
+		{
+			if (GEditor && ThrottleHandle.IsValid())
+			{
+				GEditor->ShouldDisableCPUThrottlingDelegates.RemoveAll([this](const UEditorEngine::FShouldDisableCPUThrottling& Delegate)
+				{
+					return Delegate.GetHandle() == ThrottleHandle;
+				});
+			}
+		}
+
+		FAdvancedPreviewScene Scene{ FPreviewScene::ConstructionValues() };
+		/** An editor in the background is throttled to a few frames a second; the pictures after the first wait for frames. */
+		FDelegateHandle ThrottleHandle;
+		TArray<USkeletalMeshComponent*> Posed;
+		TStrongObjectPtr<UTextureRenderTarget2D> Target;
+		USceneCaptureComponent2D* Capture = nullptr;
+		AGE::Mcp::FPreviewRequest Request;
+		TArray<AGE::Mcp::FCaptureFrame> Frames;
+		FString Name;
+		AGE::Mcp::FPreviewDone OnDone;
+	};
+
+	TWeakPtr<FPreviewSession>& ActivePreview()
+	{
+		static TWeakPtr<FPreviewSession> Session;
+		return Session;
+	}
+
+	/** The next picture. False when it could not be read back. */
+	bool TakePicture(FPreviewSession& Session)
+	{
+		const int32 Index = Session.Frames.Num();
+		const double Time = Session.Request.Time + Index * Session.Request.Interval;
+		PoseAt(Session.Posed, Time);
+		for (int32 Pass = 0; Pass < (Index == 0 ? WarmUpCaptures : 1); ++Pass)
+		{
+			Session.Capture->CaptureScene();
+			if (Index == 0 && Pass == 0)
+			{
+				// The first picture asked for shaders, meshes and textures: have them all before the ones that count.
+				FAssetCompilingManager::Get().FinishAllCompilation();
+				IStreamingManager::Get().StreamAllResources(0.0f);
+			}
+		}
+		AGE::Mcp::FCaptureFrame Frame;
+		if (!ReadTarget(*Session.Target, Frame))
+		{
+			return false;
+		}
+		Frame.Seconds = Time;
+		Session.Frames.Add(MoveTemp(Frame));
+		return true;
+	}
 }
 
-bool AGE::Mcp::RenderPreview(const FPreviewRequest& Request, TArray<FCaptureFrame>& OutFrames, FString& OutName, FString& OutError)
+bool AGE::Mcp::IsPreviewRunning()
+{
+	return AGE::McpPreviewDetail::ActivePreview().IsValid();
+}
+
+bool AGE::Mcp::RenderPreview(const FPreviewRequest& Request, FPreviewDone OnDone, FString& OutError)
 {
 	using namespace AGE::McpPreviewDetail;
 
@@ -115,13 +195,14 @@ bool AGE::Mcp::RenderPreview(const FPreviewRequest& Request, TArray<FCaptureFram
 		return false;
 	}
 
-	FAdvancedPreviewScene Scene{ FPreviewScene::ConstructionValues() };
+	const TSharedRef<FPreviewSession> Session = MakeShared<FPreviewSession>();
+	FAdvancedPreviewScene& Scene = Session->Scene;
 	// Directly, so the user's own preview settings are left as they are.
 	Scene.SetFloorVisibility(true, /*bDirect=*/true);
 	Scene.SetEnvironmentVisibility(true, /*bDirect=*/true);
 
 	// Side by side along X, each standing on the floor, the first one's middle at X = 0.
-	TArray<USkeletalMeshComponent*> Posed;
+	TArray<USkeletalMeshComponent*>& Posed = Session->Posed;
 	TArray<UPrimitiveComponent*> Components;
 	TArray<FString> Names;
 	bool bAnimationUsed = false;
@@ -143,6 +224,9 @@ bool AGE::Mcp::RenderPreview(const FPreviewRequest& Request, TArray<FCaptureFram
 			USkeletalMeshComponent* MeshComponent = NewObject<USkeletalMeshComponent>(GetTransientPackage());
 			MeshComponent->SetSkeletalMeshAsset(SkeletalMesh);
 			MeshComponent->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			// Skinned in the vertex shader: through the GPU skin cache, a pose changed between pictures of this scene
+			// (which no editor viewport draws) came out with dark shading from the third picture on (tested, UE 5.9).
+			MeshComponent->SkinCacheUsage.Init(ESkinCacheUsage::Disabled, SkeletalMesh->GetLODNum());
 			Bounds = SkeletalMesh->GetBounds();
 			Component = MeshComponent;
 			if (Animation && SkeletalMesh->GetSkeleton() && SkeletalMesh->GetSkeleton()->IsCompatibleForEditor(Animation->GetSkeleton()))
@@ -168,23 +252,11 @@ bool AGE::Mcp::RenderPreview(const FPreviewRequest& Request, TArray<FCaptureFram
 		Component->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 		Component->SetAnimation(Animation);
 	}
-	const auto Pose = [&Posed](double Time)
-	{
-		for (USkeletalMeshComponent* Component : Posed)
-		{
-			// Without a tick function the pose is worked out here and now, not on a worker thread.
-			Component->SetPosition(static_cast<float>(Time), /*bFireNotifies=*/false);
-			Component->TickAnimation(0.0f, /*bNeedsValidRootMotion=*/false);
-			Component->RefreshBoneTransforms();
-			Component->UpdateBounds();
-		}
-	};
-
 	// Everything the pictures will show, over all the poses, so one camera fits them all.
 	FBox Box(ForceInit);
 	for (int32 Index = 0; Index < Request.Frames; ++Index)
 	{
-		Pose(Request.Time + Index * Request.Interval);
+		PoseAt(Posed, Request.Time + Index * Request.Interval);
 		for (const UPrimitiveComponent* Component : Components)
 		{
 			Box += Component->Bounds.GetBox();
@@ -196,14 +268,16 @@ bool AGE::Mcp::RenderPreview(const FPreviewRequest& Request, TArray<FCaptureFram
 	const FVector FromCenter = FRotator(Request.Pitch, 90.0 + Request.Yaw, 0.0).Vector();
 	const FVector CameraLocation = Center + FromCenter * Distance;
 
-	const TStrongObjectPtr<UTextureRenderTarget2D> Target(NewObject<UTextureRenderTarget2D>(GetTransientPackage()));
+	Session->Target.Reset(NewObject<UTextureRenderTarget2D>(GetTransientPackage()));
+	UTextureRenderTarget2D* Target = Session->Target.Get();
 	Target->RenderTargetFormat = RTF_RGBA8;
 	Target->ClearColor = FLinearColor::Black;
 	Target->InitAutoFormat(Request.Size, Request.Size);
 	Target->UpdateResourceImmediate(/*bClearRenderTarget=*/true);
 
 	USceneCaptureComponent2D* Capture = NewObject<USceneCaptureComponent2D>(GetTransientPackage());
-	Capture->TextureTarget = Target.Get();
+	Session->Capture = Capture;
+	Capture->TextureTarget = Target;
 	// What the screen would show: tone mapped, in the colors of a picture file.
 	Capture->CaptureSource = SCS_FinalColorLDR;
 	Capture->FOVAngle = FieldOfView;
@@ -216,32 +290,41 @@ bool AGE::Mcp::RenderPreview(const FPreviewRequest& Request, TArray<FCaptureFram
 	Capture->ShowFlags.SetEyeAdaptation(false);
 	Scene.AddComponent(Capture, FTransform((-FromCenter).Rotation(), CameraLocation));
 
-	for (int32 Index = 0; Index < Request.Frames; ++Index)
-	{
-		const double Time = Request.Time + Index * Request.Interval;
-		Pose(Time);
-		for (int32 Pass = 0; Pass < (Index == 0 ? WarmUpCaptures : 1); ++Pass)
-		{
-			Capture->CaptureScene();
-			if (Index == 0 && Pass == 0)
-			{
-				// The first picture asked for shaders, meshes and textures: have them all before the ones that count.
-				FAssetCompilingManager::Get().FinishAllCompilation();
-				IStreamingManager::Get().StreamAllResources(0.0f);
-			}
-		}
-		FCaptureFrame Frame;
-		if (!ReadTarget(*Target, Frame))
-		{
-			OutError = TEXT("The preview was drawn but its picture could not be read back from the graphics card.");
-			return false;
-		}
-		Frame.Seconds = Time;
-		OutFrames.Add(MoveTemp(Frame));
-	}
-
-	OutName = FString::Printf(TEXT("a preview of %s%s, camera %s deg around and %s deg up"), *FString::Join(Names, TEXT(", ")),
+	Session->Request = Request;
+	Session->OnDone = MoveTemp(OnDone);
+	Session->Name = FString::Printf(TEXT("a preview of %s%s, camera %s deg around and %s deg up"), *FString::Join(Names, TEXT(", ")),
 		Animation ? *FString::Printf(TEXT(" in %s"), *Animation->GetOutermost()->GetName()) : TEXT(""),
 		*FString::SanitizeFloat(Request.Yaw), *FString::SanitizeFloat(Request.Pitch));
+	if (!TakePicture(*Session))
+	{
+		OutError = ReadBackError;
+		return false;
+	}
+	if (Request.Frames == 1)
+	{
+		Session->OnDone(MoveTemp(Session->Frames), Session->Name, FString());
+		return true;
+	}
+	// One picture per editor frame, as the engine draws animation. GPU skinning counts pose updates per GFrameCounter
+	// (USkinnedMeshComponent::UpdateBoneTransformRevisionNumber), and the skin cache (still used for meshes with ray tracing)
+	// keeps a skinned pose by bone buffer and that count: in one frame the third picture showed the first one's pose again.
+	ActivePreview() = Session;
+	UEditorEngine::FShouldDisableCPUThrottling NoThrottle = UEditorEngine::FShouldDisableCPUThrottling::CreateLambda([]() { return true; });
+	Session->ThrottleHandle = NoThrottle.GetHandle();
+	GEditor->ShouldDisableCPUThrottlingDelegates.Add(MoveTemp(NoThrottle));
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Session](float)
+	{
+		if (!TakePicture(*Session))
+		{
+			Session->OnDone({}, Session->Name, ReadBackError);
+			return false;
+		}
+		if (Session->Frames.Num() < Session->Request.Frames)
+		{
+			return true;
+		}
+		Session->OnDone(MoveTemp(Session->Frames), Session->Name, FString());
+		return false;
+	}));
 	return true;
 }

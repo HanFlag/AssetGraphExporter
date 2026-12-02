@@ -551,7 +551,7 @@ namespace AGE::McpCaptureDetail
 				AGE::Mcp::RecordExternalToolCall(TEXT("age_capture"), Arguments, Result, 0.0);
 				OnComplete(Result);
 			};
-			if (ActiveCapture().IsValid())
+			if (ActiveCapture().IsValid() || AGE::Mcp::IsPreviewRunning())
 			{
 				Refuse(TEXT("Another age_capture is still taking pictures. Nothing new was started."));
 				return;
@@ -596,22 +596,27 @@ namespace AGE::McpCaptureDetail
 				Request.Frames = Frames;
 				Request.Interval = Interval;
 				Request.Size = FMath::Clamp(LongSide, 64, MaxLongSide);
-				TArray<FFrame> Pictures;
-				FString Name;
+				// Pictures after the first come in later editor frames.
+				const auto Done = [Kept = MakeShared<FJsonObject>(Arguments), OnComplete, Start, Request, bImage](TArray<FFrame> Pictures, const FString& Name, const FString& Error)
+				{
+					FModelContextProtocolToolResult Result = MakeErrorResult(Error + TEXT(" Nothing was captured."));
+					if (Error.IsEmpty())
+					{
+						TArray<FString> Lines;
+						Lines.Add(Request.Frames == 1 ? FString::Printf(TEXT("Picture of %s%s."), *Name, Request.Animation.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" at %.3f s"), Request.Time))
+							: FString::Printf(TEXT("%d pictures of %s (animation times: %s)."), Request.Frames, *Name,
+								*FString::JoinBy(Pictures, TEXT(", "), [](const FFrame& Frame) { return FString::Printf(TEXT("%.3f"), Frame.Seconds); })));
+						// In the video and the GIF each picture stays at least a tenth of a second, however close the animation times are.
+						Result = FramesResult(Pictures, FMath::Max(Request.Interval, 0.1), Request.Size, bImage, MoveTemp(Lines));
+					}
+					AGE::Mcp::RecordExternalToolCall(TEXT("age_capture"), *Kept, Result, (FPlatformTime::Seconds() - Start) * 1000.0);
+					OnComplete(Result);
+				};
 				FString Error;
-				if (!AGE::Mcp::RenderPreview(Request, Pictures, Name, Error))
+				if (!AGE::Mcp::RenderPreview(Request, Done, Error))
 				{
 					Refuse(Error + TEXT(" Nothing was captured."));
-					return;
 				}
-				TArray<FString> Lines;
-				Lines.Add(Frames == 1 ? FString::Printf(TEXT("Picture of %s%s."), *Name, Request.Animation.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" at %.3f s"), Request.Time))
-					: FString::Printf(TEXT("%d pictures of %s (animation times: %s)."), Frames, *Name,
-						*FString::JoinBy(Pictures, TEXT(", "), [](const FFrame& Frame) { return FString::Printf(TEXT("%.3f"), Frame.Seconds); })));
-				// In the video and the GIF each picture stays at least a tenth of a second, however close the animation times are.
-				const FModelContextProtocolToolResult Result = FramesResult(Pictures, FMath::Max(Interval, 0.1), Request.Size, bImage, MoveTemp(Lines));
-				AGE::Mcp::RecordExternalToolCall(TEXT("age_capture"), Arguments, Result, (FPlatformTime::Seconds() - Start) * 1000.0);
-				OnComplete(Result);
 				return;
 			}
 

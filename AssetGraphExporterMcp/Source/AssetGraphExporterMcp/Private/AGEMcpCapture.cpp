@@ -10,6 +10,7 @@
 #include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
+#include "FrameGrabber.h"
 #include "Framework/Docking/TabManager.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
@@ -26,9 +27,11 @@
 #include "ModelContextProtocolSession.h"
 #include "ModelContextProtocolToolResults.h"
 #include "Modules/ModuleManager.h"
+#include "Slate/SceneViewport.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/SoftObjectPath.h"
 #include "Widgets/Docking/SDockTab.h"
+#include "Widgets/SViewport.h"
 #include "Widgets/SWidget.h"
 #include "Widgets/SWindow.h"
 
@@ -662,6 +665,116 @@ bool AGE::Mcp::CaptureLevelViewport(int32 LongSide, FCaptureFrame& OutFrame, FSt
 	}
 	OutFrame = Resized(Full, FitSize(Full.Width, Full.Height, FMath::Clamp(LongSide, 64, MaxLongSide)));
 	return true;
+}
+
+namespace AGE::McpCaptureDetail
+{
+	/** The time a picture was asked for, carried through the frame grabber. */
+	struct FTimePayload : IFramePayload
+	{
+		double Seconds = 0.0;
+	};
+}
+
+struct AGE::Mcp::FViewportGrabber::FImpl
+{
+	int32 LongSide = 0;
+	TUniquePtr<FFrameGrabber> Grabber;
+	TWeakPtr<FSceneViewport> Viewport;
+	FIntPoint ViewportSize = FIntPoint::ZeroValue;
+	/** Asked for and not collected yet. */
+	int32 Waiting = 0;
+	/** Arrived from a grabber that was replaced, not collected yet. */
+	TArray<FCaptureFrame> Arrived;
+
+	void TakeArrived()
+	{
+		if (!Grabber)
+		{
+			return;
+		}
+		for (FCapturedFrameData& Data : Grabber->GetCapturedFrames())
+		{
+			FCaptureFrame Frame;
+			Frame.Width = Data.BufferSize.X;
+			Frame.Height = Data.BufferSize.Y;
+			Frame.Pixels = MoveTemp(Data.ColorBuffer);
+			Frame.Seconds = Data.GetPayload<AGE::McpCaptureDetail::FTimePayload>()->Seconds;
+			for (FColor& Pixel : Frame.Pixels)
+			{
+				Pixel.A = 255;
+			}
+			--Waiting;
+			Arrived.Add(AGE::McpCaptureDetail::Resized(Frame, AGE::McpCaptureDetail::FitSize(Frame.Width, Frame.Height, LongSide)));
+		}
+	}
+
+	void Stop()
+	{
+		if (Grabber)
+		{
+			Grabber->StopCapturingFrames();
+			Grabber->Shutdown();
+			Grabber.Reset();
+		}
+	}
+};
+
+AGE::Mcp::FViewportGrabber::FViewportGrabber(int32 LongSide)
+	: Impl(MakePimpl<FImpl>())
+{
+	Impl->LongSide = FMath::Clamp(LongSide, 64, AGE::McpCaptureDetail::MaxLongSide);
+}
+
+AGE::Mcp::FViewportGrabber::~FViewportGrabber()
+{
+	Impl->Stop();
+}
+
+bool AGE::Mcp::FViewportGrabber::Request(double Seconds, FString& OutError)
+{
+	using namespace AGE::McpCaptureDetail;
+	FLevelEditorModule* LevelEditor = FModuleManager::GetModulePtr<FLevelEditorModule>(TEXT("LevelEditor"));
+	const TSharedPtr<IAssetViewport> AssetViewport = LevelEditor ? LevelEditor->GetFirstActiveViewport() : nullptr;
+	// While Play In Editor runs in it, its active viewport is the game's.
+	const TSharedPtr<FSceneViewport> Scene = AssetViewport.IsValid() ? AssetViewport->GetSharedActiveViewport() : nullptr;
+	const TSharedPtr<SViewport> Widget = Scene.IsValid() ? Scene->GetViewportWidget().Pin() : nullptr;
+	const TSharedPtr<SWindow> Window = Widget.IsValid() ? FSlateApplication::Get().FindWidgetWindow(Widget.ToSharedRef()) : nullptr;
+	const FIntPoint Size = Scene.IsValid() ? Scene->GetSizeXY() : FIntPoint::ZeroValue;
+	if (!Window.IsValid() || Window->IsWindowMinimized() || !Window->IsVisible() || Size.X <= 0 || Size.Y <= 0)
+	{
+		OutError = TEXT("the level viewport is not on screen (its window minimized or hidden)");
+		return false;
+	}
+	// The grabber copies a fixed rectangle of the window: a new one when the viewport changed.
+	if (!Impl->Grabber || Impl->Viewport.Pin() != Scene || Impl->ViewportSize != Size)
+	{
+		Impl->TakeArrived();
+		Impl->Stop();
+		Impl->Waiting = 0;
+		// At the viewport's own size: the grabber copies its rectangle 1:1 into the buffer (FrameGrabber.cpp ResolveRenderTarget), a smaller
+		// buffer would hold only its top left part. TakeArrived makes the pictures smaller.
+		Impl->Grabber = MakeUnique<FFrameGrabber>(Scene.ToSharedRef(), Size);
+		Impl->Grabber->StartCapturingFrames();
+		Impl->Viewport = Scene;
+		Impl->ViewportSize = Size;
+	}
+	const TSharedRef<FTimePayload, ESPMode::ThreadSafe> Payload = MakeShared<FTimePayload, ESPMode::ThreadSafe>();
+	Payload->Seconds = Seconds;
+	Impl->Grabber->CaptureThisFrame(Payload);
+	++Impl->Waiting;
+	return true;
+}
+
+TArray<AGE::Mcp::FCaptureFrame> AGE::Mcp::FViewportGrabber::Collect()
+{
+	Impl->TakeArrived();
+	return MoveTemp(Impl->Arrived);
+}
+
+int32 AGE::Mcp::FViewportGrabber::Waiting() const
+{
+	return Impl->Waiting;
 }
 
 namespace AGE::McpCaptureDetail

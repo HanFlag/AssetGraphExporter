@@ -36,6 +36,8 @@ public class AssetGraphExporterMcp : ModuleRules
 			"ImageCore",
 			// age_capture "preview": the scene an asset editor shows its asset in.
 			"AdvancedPreviewScene",
+			// Recordings of the level viewport from the frames the editor presents (FFrameGrabber).
+			"MovieSceneCapture",
 		});
 
 		// age_capture writes mp4 videos with the encoder that comes with Windows (Media Foundation).

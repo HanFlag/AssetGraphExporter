@@ -22,6 +22,30 @@ namespace AGE::Mcp
 	ASSETGRAPHEXPORTERMCP_API bool CaptureLevelViewport(int32 LongSide, FCaptureFrame& OutFrame, FString& OutError);
 
 	/**
+	 * Pictures of the level viewport as the screen showed them, debug text and on-screen messages included: CaptureLevelViewport draws the
+	 * window again, and the engine's debug canvas keeps its text for one drawing only. Taken from the frames the editor presents with the
+	 * engine's frame grabber, as movie capture does: Request asks for the next frame, which arrives a frame or two later through Collect.
+	 * Game thread.
+	 */
+	class ASSETGRAPHEXPORTERMCP_API FViewportGrabber
+	{
+	public:
+		/** The pictures are fitted into LongSide. */
+		explicit FViewportGrabber(int32 LongSide);
+		~FViewportGrabber();
+		/** Asks for the next frame the screen shows, which gets Seconds. False with OutError when the level viewport is not on screen. */
+		bool Request(double Seconds, FString& OutError);
+		/** The pictures that arrived since the last call, in the order they were asked for. */
+		TArray<FCaptureFrame> Collect();
+		/** Asked for and not arrived yet. */
+		int32 Waiting() const;
+
+	private:
+		struct FImpl;
+		TPimplPtr<FImpl> Impl;
+	};
+
+	/**
 	 * Writes frames of one size into a new folder under the project's Saved/AGE/Captures. One frame: capture.png. Several: as FCaptureRecording
 	 * does, each frame shown for FrameSeconds. OutLines gets what was written; OutJpeg, when given, the picture to look at (the frame fitted
 	 * into LongSide, or the sheet).

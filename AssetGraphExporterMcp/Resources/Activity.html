@@ -18,6 +18,7 @@
   --error: #b3261e;
   --chip: #efece6;
   --flash: #fff1d6;
+  --ai: #7a4fa0;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -33,6 +34,7 @@
     --error: #f08a80;
     --chip: #2f2c28;
     --flash: #3a2f1c;
+    --ai: #bea0e6;
   }
 }
 * { box-sizing: border-box; }
@@ -69,6 +71,7 @@ li.new { background: var(--flash); }
 .what.tool { color: var(--tool); }
 .what.engine { color: var(--engine); font-weight: 500; }
 .what.connect { color: var(--accent); }
+.what.ai { color: var(--ai); }
 .target { margin-left: 6px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
 .chip { font-size: 12px; padding: 0 7px; border-radius: 5px; background: var(--chip); color: var(--muted); }
@@ -110,6 +113,14 @@ const TEXT = KOREAN ? {
   empty: "Claude가 MCP로 무언가를 확인하면 여기에 한 줄씩 나타납니다.",
   nothingYet: "아직 기록이 없습니다.",
   counts: (age, engine) => "이 플러그인 도구 " + age + "번 · 엔진 내장 도구 " + engine + "번",
+  aiCost: (dollars) => "AI 비용 약 $" + dollars.toFixed(4),
+  aiJudge: "AI 판정",
+  aiChat: "AI 채팅",
+  byChat: "채팅 AI · ",
+  pictures: (count) => "사진 " + count + "장",
+  toolCalls: (count) => "도구 " + count + "번",
+  tokens: (input, output) => (input / 1000).toFixed(1) + "K+" + (output / 1000).toFixed(1) + "K 토큰",
+  dollars: (dollars) => "약 $" + dollars.toFixed(4),
   serve: "상주 서버 (저장된 파일)",
   editor: "에디터",
   connected: "서버 연결됨",
@@ -143,6 +154,7 @@ const TEXT = KOREAN ? {
     age_level_actors: "레벨 액터 읽기",
     age_log: "로그 읽기",
     age_anim_overview: "애니메이션 뼈 읽기",
+    age_primary_assets: "주요 에셋 목록",
     age_status: "상태 확인",
     age_shutdown: "서버 종료 요청",
     age_open_window: "활동 창 열기",
@@ -165,6 +177,14 @@ const TEXT = KOREAN ? {
   empty: "When Claude checks something through MCP, it shows up here, one line at a time.",
   nothingYet: "Nothing recorded yet.",
   counts: (age, engine) => "This plugin's tools: " + age + " · Built-in engine tools: " + engine,
+  aiCost: (dollars) => "AI cost about $" + dollars.toFixed(4),
+  aiJudge: "AI judge",
+  aiChat: "AI chat",
+  byChat: "Chat AI · ",
+  pictures: (count) => count + " pictures",
+  toolCalls: (count) => count + " tool calls",
+  tokens: (input, output) => (input / 1000).toFixed(1) + "K+" + (output / 1000).toFixed(1) + "K tokens",
+  dollars: (dollars) => "about $" + dollars.toFixed(4),
   serve: "Background server (saved files)",
   editor: "Editor",
   connected: "Connected to the server",
@@ -198,6 +218,7 @@ const TEXT = KOREAN ? {
     age_level_actors: "Read level actors",
     age_log: "Read the log",
     age_anim_overview: "Read animation bones",
+    age_primary_assets: "Primary assets",
     age_status: "Check status",
     age_shutdown: "Request server shutdown",
     age_open_window: "Open the activity window",
@@ -229,6 +250,7 @@ const status = document.getElementById("status");
 let last = 0;
 let ageCalls = 0;
 let engineCalls = 0;
+let aiDollars = 0;
 let lastActivityAt = null;
 let polling = false;
 
@@ -263,14 +285,46 @@ function el(tag, cls, text) {
   return node;
 }
 
+function modelName(id) {
+  return id === "claude-haiku-5-5" ? "Haiku 5.5" : id === "claude-sonnet-5-5" ? "Sonnet 5.5" : id;
+}
+
+// A call to the Claude API: age_run's judge, or one answer of the activity window's chat.
+function renderAi(entry) {
+  const item = el("li", "new");
+  item.appendChild(el("div", "time", entry.time));
+  const body = el("div");
+  body.appendChild(el("span", "what ai", entry.tool === "judge" ? TEXT.aiJudge : TEXT.aiChat));
+  if (entry.question) body.appendChild(el("span", "target", entry.question));
+  const chips = el("div", "chips");
+  chips.appendChild(el("span", "chip", modelName(entry.model)));
+  if (entry.pictures) chips.appendChild(el("span", "chip", TEXT.pictures(entry.pictures)));
+  if (entry.toolCalls) chips.appendChild(el("span", "chip", TEXT.toolCalls(entry.toolCalls)));
+  if (entry.ms !== undefined) chips.appendChild(el("span", "chip", entry.ms + "ms"));
+  chips.appendChild(el("span", "chip", TEXT.tokens(entry.inTokens || 0, entry.outTokens || 0)));
+  chips.appendChild(el("span", "chip", TEXT.dollars(entry.dollars || 0)));
+  body.appendChild(chips);
+  if (entry.line) body.appendChild(el("div", "line", entry.line));
+  if (entry.error) body.appendChild(el("div", "error", entry.error));
+  item.appendChild(body);
+  list.insertBefore(item, list.firstChild);
+  requestAnimationFrame(() => setTimeout(() => item.classList.remove("new"), 50));
+  aiDollars += entry.dollars || 0;
+}
+
 function render(entry) {
+  if (entry.kind === "ai") {
+    renderAi(entry);
+    return;
+  }
   const item = el("li", "new");
   item.appendChild(el("div", "time", entry.time));
   const body = el("div");
   let what;
   if (entry.kind === "tool") {
     ageCalls++;
-    what = el("span", "what tool", TEXT.tools[entry.tool] || entry.tool);
+    const name = TEXT.tools[entry.tool] || entry.tool;
+    what = entry.chat ? el("span", "what ai", TEXT.byChat + name) : el("span", "what tool", name);
   } else if (entry.kind === "engineTool") {
     engineCalls++;
     what = el("span", "what engine", TEXT.engine[entry.tool] || (TEXT.engineTool + entry.tool));
@@ -298,9 +352,9 @@ function updateHeader(data) {
   document.getElementById("project").textContent = data.project || "";
   document.getElementById("mode").textContent = data.mode === "serve" ? TEXT.serve : TEXT.editor;
   const total = ageCalls + engineCalls;
-  document.getElementById("counts").textContent = total === 0
+  document.getElementById("counts").textContent = total === 0 && aiDollars === 0
     ? TEXT.nothingYet
-    : TEXT.counts(ageCalls, engineCalls);
+    : TEXT.counts(ageCalls, engineCalls) + (aiDollars > 0 ? " · " + TEXT.aiCost(aiDollars) : "");
 }
 
 function agoText(milliseconds) {
@@ -329,6 +383,7 @@ async function poll() {
       last = 0;
       ageCalls = 0;
       engineCalls = 0;
+      aiDollars = 0;
       showStatus(true);
       return;
     }

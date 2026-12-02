@@ -26,6 +26,8 @@ public class AssetGraphExporterMcp : ModuleRules
 			// Activity page served next to the MCP endpoint, and the plugin folder it is read from.
 			"HTTPServer",
 			"Projects",
+			// The activity window's chat: requests to the Claude API.
+			"HTTP",
 			// age_anim_overview: the engine's pose evaluation (UAnimPoseExtensions).
 			"AnimationBlueprintLibrary",
 			// Live Coding warning: editor notification.

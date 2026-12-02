@@ -195,6 +195,18 @@ A small Windows program, `AGEActivityWindow.exe`, shows what the AI is doing: it
 - It runs from a copy in `%LOCALAPPDATA%\AssetGraphExporter`, so it doesn't keep the plugin folder's file locked. A new version takes effect the next time the window starts. Its choices are kept in the same folder.
 - `Scripts\Build.bat mcp` builds it with the C# compiler that ships with Windows, so nothing extra is needed. It has no code signature; if security software blocks it, or a build doesn't include it, the page below opens in the browser instead.
 
+### AI chat in the activity window
+
+**AI chat** in the window's menu opens a chat under the list. There you ask a Claude model about the project; it checks with the read-only `age_*` tools and answers. It changes nothing.
+
+- Model: Haiku 5.5 (default, cheap and fast) or Sonnet 5.5 (more exact, about 20 times the cost), chosen for each question. Each answer shows its tokens and estimated cost (from the list prices); the status bar adds up the AI cost the window has listed.
+- Key: your own Anthropic API key, from the Windows user environment variable `ANTHROPIC_API_KEY` (no editor restart needed after setting it). The editor reads it and sends it only to `api.anthropic.com`; the window and page never get it.
+- Data: your questions and what the tools read (asset paths and names, graph summaries, log lines) are sent to the Anthropic API under your key.
+- Tools it may call: `age_find_assets`, `age_references`, `age_find_usages`, `age_diff`, `age_get_asset`, the overview tools, `age_statetree_bindings`, `age_level_actors`, `age_anim_overview`, `age_log`, `age_status` and `age_primary_assets`. At most 10 rounds of tool calls per question; a tool answer longer than 40,000 characters is cut.
+- **Pass to Claude** sends a note (the last answer, which you can edit first) to the AI connected through MCP. An MCP server cannot start a message to the AI, so the note is added once to the result of the next `age_*` tool it calls. To have it read at once, ask the AI to call `age_status`.
+- The conversation lives in the server's memory, like the activity list: reopening the window shows it again, a server restart ends it. **New chat** starts over; **Stop** ends an answer in progress.
+- Only the window can use the chat: the server refuses requests without the window's header or with a browser's `Origin`, so a web page cannot spend your key or plant a note.
+
 ### Activity page
 
 The window reads a small page served at the same address as the MCP server: `http://127.0.0.1:8000/age/activity` (the port follows the MCP settings). You can also open that address in a browser.
@@ -203,6 +215,7 @@ It is the same page in editor mode and background-server mode. New entries are a
 - `age_*` calls: what was done (for example "StateTree summary ST_Enemy"), whether it was read from saved files or the editor, result length, time taken, errors.
 - Built-in engine tools: only the name and time. It uses the log line the Unreal MCP server writes for each call (`Running tool: '...'`, `ModelContextProtocolServer.cpp`). The tool actually called inside `call_tool` is not in that log, so it isn't shown.
 - Tools that another plugin adds to the same MCP server: listed with their arguments and result like `age_*` calls when that plugin calls `NoteExternalToolStart` and `RecordExternalToolCall` (`AGEMcpToolLog.h`, module `AssetGraphExporterMcp`). A tool whose name doesn't start with `age_` also gets the name-only line above.
+- Calls to the Claude API (the AI chat above, and the editing plugin's `age_run` judge): what was asked, the model, pictures or tool calls, the answer's first line, tokens and estimated cost. Another plugin lists its own with `RecordAiCall` (`AGEMcpToolLog.h`). The chat's own tool calls are marked as the chat's.
 - When an AI client connects (`Session initialized`), one line is added.
 - The top of the page says in words whether the server is answering and how long ago the last activity was. A tab left open keeps working across server restarts: the list starts over, and the status comes back when the server does. Browsers slow down or freeze hidden tabs, so the page can lag behind while hidden; the window doesn't.
 - The server keeps entries only in memory (the latest 200), and they are gone when the server stops. The server writes no file for this.

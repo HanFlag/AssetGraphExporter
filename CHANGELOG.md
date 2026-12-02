@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- The activity window has an AI chat (menu **AI chat**): ask Claude Haiku 5.5 or Sonnet 5.5 about the project with your own `ANTHROPIC_API_KEY`. It answers with the read-only `age_*` tools and shows each answer's cost; **Pass to Claude** hands a note to the connected AI with its next `age_*` result. The window and page also list each Claude API call (the chat, the editing plugin's `age_run` judge) with tokens and estimated cost.
 - Builds on Unreal Engine 5.9 (no longer on 5.8; the last 5.8.4 state is the tag `ue5.8`).
 - `age_niagara_overview` now answers with a short outline by default (module names only). `emitter` shows one emitter in detail and `full` the whole system, as before.
 - New tool `age_level_actors`: what is where in the level open in the editor, in one call. The actors in a box or radius (or the whole level), one line each with label, object name, class, location, rotation, scale, world-axis bounds and mesh asset. Bounds skip editor-only helpers such as a camera's frustum by default. World Partition actors in unloaded regions are listed with their saved bounds, without loading them.

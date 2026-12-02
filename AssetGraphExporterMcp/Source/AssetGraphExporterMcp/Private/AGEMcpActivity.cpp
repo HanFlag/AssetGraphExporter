@@ -1,6 +1,7 @@
 // Asset Graph Exporter
 
 #include "AGEMcpActivity.h"
+#include "AGEMcpChat.h"
 #include "AGEMcpState.h"
 #include "AGEMcpToolLog.h"
 #include "IModelContextProtocolModule.h"
@@ -41,6 +42,7 @@ namespace AGE::McpActivityDetail
 	constexpr int32 MaxEntries = 200;
 	constexpr int32 MaxTextLength = 300;
 	constexpr const TCHAR* PagePath = TEXT("/age/activity");
+	constexpr const TCHAR* ChatPath = TEXT("/age/activity/chat");
 	constexpr const TCHAR* PluginName = TEXT("AssetGraphExporterMcp");
 
 	TAutoConsoleVariable<int32> CVarOpenPage(
@@ -52,9 +54,20 @@ namespace AGE::McpActivityDetail
 	{
 		int64 Id = 0;
 		FDateTime Time;
-		/** "tool" for age_* calls, "engineTool" for other tools (name only), "connect" when a client starts a session. */
+		/** "tool" for age_* calls, "engineTool" for other tools (name only), "connect" when a client starts a session,
+		 *  "ai" for a call to the Claude API (Tool is its purpose: judge or chat). */
 		FString Kind;
 		FString Tool;
+		/** A tool call the activity window's chat made, not the MCP client. */
+		bool bByChat = false;
+		/** "ai" entries. */
+		FString Model;
+		FString Question;
+		int32 Pictures = 0;
+		int32 ToolCalls = 0;
+		double InputTokens = 0.0;
+		double OutputTokens = 0.0;
+		double Dollars = 0.0;
 		TSharedPtr<FJsonObject> Arguments;
 		/** "file", "editor" or "editorUnsaved"; empty when the answer did not say. */
 		FString Source;
@@ -76,6 +89,7 @@ namespace AGE::McpActivityDetail
 
 		TSharedPtr<IHttpRouter> Router;
 		FHttpRouteHandle Route;
+		FHttpRouteHandle ChatRoute;
 		uint32 RoutePort = 0;
 		/** EnsurePage runs every tick: warn about a path in use once per port. */
 		uint32 BindFailedPort = 0;
@@ -213,6 +227,26 @@ namespace AGE::McpActivityDetail
 				{
 					Item->SetStringField(TEXT("error"), Entry.Error);
 				}
+				if (Entry.bByChat)
+				{
+					Item->SetBoolField(TEXT("chat"), true);
+				}
+				if (Entry.Kind == TEXT("ai"))
+				{
+					Item->SetStringField(TEXT("model"), Entry.Model);
+					Item->SetStringField(TEXT("question"), Entry.Question);
+					if (Entry.Pictures > 0)
+					{
+						Item->SetNumberField(TEXT("pictures"), Entry.Pictures);
+					}
+					if (Entry.ToolCalls > 0)
+					{
+						Item->SetNumberField(TEXT("toolCalls"), Entry.ToolCalls);
+					}
+					Item->SetNumberField(TEXT("inTokens"), Entry.InputTokens);
+					Item->SetNumberField(TEXT("outTokens"), Entry.OutputTokens);
+					Item->SetNumberField(TEXT("dollars"), Entry.Dollars);
+				}
 				Items.Add(MakeShared<FJsonValueObject>(Item));
 			}
 		}
@@ -254,8 +288,13 @@ namespace AGE::McpActivityDetail
 		{
 			S.Router->UnbindRoute(S.Route);
 		}
+		if (S.Router.IsValid() && S.ChatRoute.IsValid())
+		{
+			S.Router->UnbindRoute(S.ChatRoute);
+		}
 		S.Router.Reset();
 		S.Route.Reset();
+		S.ChatRoute.Reset();
 		S.RoutePort = 0;
 	}
 
@@ -419,6 +458,7 @@ void AGE::Mcp::Activity::Shutdown()
 		S.LogCapture.Reset();
 	}
 	UnbindPage();
+	AGE::Mcp::Chat::Shutdown();
 }
 
 void AGE::Mcp::Activity::RecordToolCall(const FString& Tool, const FJsonObject& Arguments, const FModelContextProtocolToolResult& Result, double Milliseconds)
@@ -429,6 +469,15 @@ void AGE::Mcp::Activity::RecordToolCall(const FString& Tool, const FJsonObject& 
 	Entry.Tool = Tool;
 	Entry.Milliseconds = Milliseconds;
 
+	Entry.bByChat = AGE::Mcp::Chat::IsRunningTool();
+	Entry.Arguments = ShownArguments(Arguments);
+	ReadResult(Result, Entry);
+	Add(MoveTemp(Entry));
+}
+
+TSharedRef<FJsonObject> AGE::Mcp::Activity::ShownArguments(const FJsonObject& Arguments)
+{
+	using namespace AGE::McpActivityDetail;
 	// Only short text arguments; nothing the page does not show.
 	const TSharedRef<FJsonObject> Shown = MakeShared<FJsonObject>();
 	for (const TCHAR* Key : { TEXT("asset"), TEXT("symbol"), TEXT("select"), TEXT("name"), TEXT("path"), TEXT("class"), TEXT("filter"), TEXT("changeId") })
@@ -444,8 +493,25 @@ void AGE::Mcp::Activity::RecordToolCall(const FString& Tool, const FJsonObject& 
 	{
 		Shown->SetBoolField(TEXT("full"), true);
 	}
-	Entry.Arguments = Shown;
-	ReadResult(Result, Entry);
+	return Shown;
+}
+
+void AGE::Mcp::RecordAiCall(const FAiCall& Call)
+{
+	using namespace AGE::McpActivityDetail;
+	FEntry Entry;
+	Entry.Kind = TEXT("ai");
+	Entry.Tool = Call.Purpose;
+	Entry.Model = Call.Model;
+	Entry.Question = Shorten(Call.Question);
+	Entry.Line = Shorten(Call.Answer);
+	Entry.Error = Shorten(Call.Error);
+	Entry.Pictures = Call.Pictures;
+	Entry.ToolCalls = Call.ToolCalls;
+	Entry.InputTokens = Call.InputTokens;
+	Entry.OutputTokens = Call.OutputTokens;
+	Entry.Dollars = Call.Dollars;
+	Entry.Milliseconds = Call.Seconds * 1000.0;
 	Add(MoveTemp(Entry));
 }
 
@@ -465,6 +531,9 @@ void AGE::Mcp::RecordExternalToolCall(const FString& Tool, const FJsonObject& Ar
 	// A tool can run for minutes; its end is activity too.
 	AGE::Mcp::NoteActivity();
 	AGE::Mcp::Activity::RecordToolCall(Tool, Arguments, Result, Milliseconds);
+	// The copy shares the result's JSON object with the answer the tool returns next, so the notes go out with it.
+	FModelContextProtocolToolResult Shared = Result;
+	AGE::Mcp::Chat::AddPendingNotes(Tool, Shared);
 }
 
 bool AGE::Mcp::Activity::OpenWindow()
@@ -509,6 +578,12 @@ FString AGE::Mcp::Activity::EnsurePage()
 			S.Router.Reset();
 			S.BindFailedPort = Port;
 			return FString();
+		}
+		// The activity window's chat: it reads the conversation and posts questions here.
+		S.ChatRoute = S.Router->BindRoute(FHttpPath(ChatPath), EHttpServerRequestVerbs::VERB_GET | EHttpServerRequestVerbs::VERB_POST, FHttpRequestHandler::CreateStatic(&AGE::Mcp::Chat::HandleRequest));
+		if (!S.ChatRoute.IsValid())
+		{
+			UE_LOG(LogAssetGraphExporterMcp, Warning, TEXT("Could not add %s to the MCP server on port %u (the path is already in use)."), ChatPath, Port);
 		}
 		S.RoutePort = Port;
 		UE_LOG(LogAssetGraphExporterMcp, Display, TEXT("Activity page: http://127.0.0.1:%u%s"), Port, PagePath);

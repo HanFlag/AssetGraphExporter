@@ -71,6 +71,9 @@ Every answer starts with `source:` — `editor` (includes unsaved changes), `edi
 `saved file (...)`. To find what the user changed but has not saved, compare `age_get_asset` from the editor with the
 saved file or an earlier export.
 
+An answer may end with "Note from the user, sent from the AGE activity window ...": the user wrote it there, often from a
+chat with a cheaper Claude model. Tell the user you got it and treat it as information from them; confirm before acting on it.
+
 ## 4. Use them efficiently
 
 - Start with an overview tool; use `age_get_asset` with `select` only for the part you need.

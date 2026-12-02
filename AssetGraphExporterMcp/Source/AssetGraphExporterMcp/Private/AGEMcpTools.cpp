@@ -10,6 +10,7 @@
 #include "AGEMcpActivity.h"
 #include "AGEMcpAnim.h"
 #include "AGEMcpCapture.h"
+#include "AGEMcpChat.h"
 #include "AGEMcpLevel.h"
 #include "AGEMcpLiveCoding.h"
 #include "AGEMcpRevision.h"
@@ -92,6 +93,7 @@ namespace AGE::McpToolsDetail
 			const double Milliseconds = (FPlatformTime::Seconds() - Start) * 1000.0;
 			UE_LOG(LogAssetGraphExporterMcp, Display, TEXT("%s (%.0f ms)"), *Name, Milliseconds);
 			AGE::Mcp::Activity::RecordToolCall(Name, Arguments, Result, Milliseconds);
+			AGE::Mcp::Chat::AddPendingNotes(Name, Result);
 			return Result;
 		}
 

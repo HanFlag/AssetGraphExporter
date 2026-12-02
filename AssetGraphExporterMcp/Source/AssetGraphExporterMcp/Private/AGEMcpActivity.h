@@ -24,6 +24,9 @@ namespace AGE::Mcp::Activity
 	/** One age_* call. Game thread. */
 	void RecordToolCall(const FString& Tool, const FJsonObject& Arguments, const FModelContextProtocolToolResult& Result, double Milliseconds);
 
+	/** The short text arguments the page and window show for a call (asset, name, class, ...). */
+	TSharedRef<FJsonObject> ShownArguments(const FJsonObject& Arguments);
+
 	/** Adds the page to the running MCP server (once per port). Returns its URL, or an empty string while no server runs. */
 	FString EnsurePage();
 

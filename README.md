@@ -55,7 +55,7 @@ Compared with the built-in Unreal MCP on the same assets (details in [ROADMAP.md
 | `age_anim_overview` | An animation's length, frames and bone tracks; chosen bones' positions over time and peak speed; compare two animations; a blend space's axes and samples |
 | `age_log` | The last lines of the output log, by category and regular expression |
 | `age_status` · `age_shutdown` | Check status (including whether an editing plugin is installed), stop the background server |
-| `age_open_window` | Open the window that shows what the AI is doing |
+| `age_open_window` | Open the window that shows what the AI is doing; it also has an AI chat with a cheaper Claude model (your own API key) |
 | `age_guide` · `age_feedback` | The guide the AI reads first; report a problem (opens a pre-filled GitHub issue page, you press Submit) |
 
 ## Requirements
@@ -69,6 +69,7 @@ Compared with the built-in Unreal MCP on the same assets (details in [ROADMAP.md
 
 - This is an independent project. It is not affiliated with, sponsored or endorsed by Epic Games, Inc. Unreal, Unreal Engine and Unreal MCP are trademarks or registered trademarks of Epic Games, Inc. in the United States and elsewhere.
 - This tool sends project data to the connected AI through Unreal MCP. Under the Unreal Engine EULA, it is your responsibility to make sure the AI service you use does not use that data for training.
+- The activity window's AI chat sends your questions and what the tools read to the Anthropic API under your own API key (`ANTHROPIC_API_KEY`).
 - The software is provided "as is", without warranty of any kind. See [LICENSE](LICENSE).
 
 ## License

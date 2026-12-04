@@ -55,7 +55,7 @@ Claude와 함께 Unreal을 쓸 때, Claude가 엔진 내장 Unreal MCP보다 나
 | `age_anim_overview` | 애니메이션 길이·프레임·트랙 있는 뼈, 고른 뼈의 시간별 위치와 최고 속도, 두 애니 비교, 블렌드 스페이스의 축과 샘플 |
 | `age_log` | 출력 로그의 마지막 줄을 카테고리와 정규식으로 |
 | `age_status` · `age_shutdown` | 상태 확인(고치기 플러그인이 설치됐는지도), 상주 서버 끄기 |
-| `age_open_window` | AI가 하는 일을 보여 주는 창 열기. 더 싼 Claude 모델과 이야기하는 AI 채팅도 있음(사용자 자신의 API 키) |
+| `age_open_window` | AI가 하는 일을 보여 주는 창 열기. 더 싼 Claude 모델과 이야기하는 AI 채팅, 호출마다 쉬운 한 줄 설명도 있음(사용자 자신의 API 키) |
 | `age_guide` · `age_feedback` | AI가 처음 읽는 사용 안내, 문제 보고(내용이 채워진 GitHub 이슈 화면을 열어 사용자가 Submit) |
 
 ## 요구 사항
@@ -69,7 +69,7 @@ Claude와 함께 Unreal을 쓸 때, Claude가 엔진 내장 Unreal MCP보다 나
 
 - 개인이 따로 만든 프로젝트입니다. Epic Games, Inc.와 관계가 없고, Epic Games가 후원하거나 보증하지 않습니다. Unreal, Unreal Engine, Unreal MCP는 미국과 그 밖의 나라에서 Epic Games, Inc.의 상표 또는 등록 상표입니다.
 - 이 도구는 Unreal MCP를 통해 프로젝트 데이터를 연결된 AI에 보냅니다. Unreal Engine EULA에 따라, 쓰는 AI 서비스가 그 데이터를 학습에 쓰지 않도록 하는 것은 사용자 책임입니다.
-- 활동 창의 AI 채팅은 질문과 도구가 읽은 내용을 사용자 자신의 API 키(`ANTHROPIC_API_KEY`)로 Anthropic API에 보냅니다.
+- 활동 창의 AI 채팅은 질문과 도구가 읽은 내용을 사용자 자신의 API 키(`ANTHROPIC_API_KEY`)로 Anthropic API에 보냅니다. 작업 풀어쓰기를 켜면 호출 내용과 작업하는 AI의 최근 Claude Code 세션 글도 같은 방식으로 보냅니다.
 - 이 소프트웨어는 어떤 보증도 없이 "있는 그대로" 제공됩니다. [LICENSE](LICENSE)를 보세요.
 
 ## 라이선스

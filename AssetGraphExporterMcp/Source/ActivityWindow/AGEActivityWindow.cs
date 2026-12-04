@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -74,6 +75,17 @@ namespace AGE
 		}
 		public static string HaikuChoice { get { return Korean ? "Haiku 5.5 (싸고 빠름)" : "Haiku 5.5 (cheap, fast)"; } }
 		public static string SonnetChoice { get { return Korean ? "Sonnet 5.5 (더 정확, 약 20배 비쌈)" : "Sonnet 5.5 (more exact, about 20x the cost)"; } }
+		public static string StoryCaption { get { return Korean ? "작업 풀어쓰기 (API 키 사용):" : "Explain each call (uses the API key):"; } }
+		public static string StoryOff { get { return Korean ? "끄기" : "Off"; } }
+		public static string StoryCost(double dollars) { return (Korean ? "풀어쓰기 " : "Explaining ") + Dollars(dollars); }
+		public static string StoryError(string error)
+		{
+			if (error == "noKey")
+			{
+				return Korean ? "풀어쓰기: API 키가 없습니다 (Windows 사용자 환경 변수 ANTHROPIC_API_KEY)" : "Explaining: no API key (Windows user environment variable ANTHROPIC_API_KEY)";
+			}
+			return (Korean ? "풀어쓰기 실패: " : "Explaining failed: ") + error;
+		}
 		public static string Send { get { return Korean ? "보내기" : "Send"; } }
 		public static string Stop { get { return Korean ? "중지" : "Stop"; } }
 		public static string NewChat { get { return Korean ? "새 대화" : "New chat"; } }
@@ -228,6 +240,7 @@ namespace AGE
 	{
 		const string HiddenDateFile = "ActivityWindowHiddenDate.txt";
 		const string ThemeFile = "ActivityWindowTheme.txt";
+		const string StoryFile = "ActivityWindowStory.txt";
 		public const string ThemeSystem = "system";
 		public const string ThemeLight = "light";
 		public const string ThemeDark = "dark";
@@ -249,6 +262,17 @@ namespace AGE
 				return theme == ThemeLight || theme == ThemeDark ? theme : ThemeSystem;
 			}
 			set { Write(ThemeFile, value); }
+		}
+
+		/** "haiku" or "sonnet": the model that explains each call; anything else, off. */
+		public static string Story
+		{
+			get
+			{
+				string model = Read(StoryFile);
+				return model == "haiku" || model == "sonnet" ? model : "";
+			}
+			set { Write(StoryFile, value); }
 		}
 
 		static string FilePath(string name)
@@ -276,7 +300,7 @@ namespace AGE
 	}
 
 	enum ServerState { Unknown, Answering, Busy, Off }
-	enum RowKind { Tool, Engine, Notice, Finished, Error, Ai }
+	enum RowKind { Tool, Engine, Notice, Finished, Error, Ai, Story }
 
 	/** The same colors as the activity page, in its light and dark forms. */
 	class Palette
@@ -309,6 +333,7 @@ namespace AGE
 				case RowKind.Notice: return Notice;
 				case RowKind.Finished: return Ok;
 				case RowKind.Ai: return Ai;
+				case RowKind.Story: return Foreground;
 				default: return Error;
 			}
 		}
@@ -791,6 +816,13 @@ namespace AGE
 		int EngineCalls = 0;
 		/** What the AI calls this window has listed cost. */
 		double AiDollars = 0.0;
+		/** The model that explains each call ("" when off), and the server's last story line this window has. */
+		volatile string StoryModel = Settings.Story;
+		long StoryCursor = 0;
+		/** The rows of calls, by the server's id: their story line goes under them. */
+		readonly Dictionary<long, ListViewItem> CallRows = new Dictionary<long, ListViewItem>();
+		double StoryDollars = 0.0;
+		string StoryError = "";
 		bool bWorkOpen = false;
 		string LastText = null;
 		/** From the server's idleSeconds, so it is right even for entries from before this window opened. */
@@ -822,8 +854,8 @@ namespace AGE
 				OwnerDraw = true,
 			};
 			List.DrawColumnHeader += DrawColumnHeader;
-			List.DrawItem += (sender, args) => args.DrawDefault = true;
-			List.DrawSubItem += (sender, args) => args.DrawDefault = true;
+			List.DrawItem += (sender, args) => args.DrawDefault = !IsStory(args.Item);
+			List.DrawSubItem += DrawSubItem;
 			int[] widths = { 72, 180, 170, 110, 70, 76, 300 };
 			for (int i = 0; i < widths.Length; i++)
 			{
@@ -917,6 +949,29 @@ namespace AGE
 			ShowState();
 		}
 
+		static bool IsStory(ListViewItem row) { return row.Tag is RowKind && (RowKind)row.Tag == RowKind.Story; }
+
+		/** A story line runs across the row from the second column; each column draws its own part of it, so a partial repaint keeps it whole. */
+		void DrawSubItem(object sender, DrawListViewSubItemEventArgs e)
+		{
+			if (!IsStory(e.Item))
+			{
+				e.DrawDefault = true;
+				return;
+			}
+			using (SolidBrush back = new SolidBrush(List.BackColor))
+			{
+				e.Graphics.FillRectangle(back, e.Bounds);
+			}
+			int left = e.Item.Bounds.Left + List.Columns[0].Width + 6;
+			Rectangle text = new Rectangle(left, e.Item.Bounds.Top, Math.Max(0, e.Item.Bounds.Right - left - 4), e.Item.Bounds.Height);
+			Region clip = e.Graphics.Clip;
+			e.Graphics.SetClip(e.Bounds, CombineMode.Intersect);
+			TextRenderer.DrawText(e.Graphics, e.Item.SubItems[1].Text, List.Font, text, e.Item.ForeColor,
+				TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
+			e.Graphics.Clip = clip;
+		}
+
 		void DrawColumnHeader(object sender, DrawListViewColumnHeaderEventArgs e)
 		{
 			using (SolidBrush back = new SolidBrush(Colors.Panel))
@@ -952,8 +1007,13 @@ namespace AGE
 			ToolStripMenuItem themeSystem = new ToolStripMenuItem(AGE.Text.ThemeSystem);
 			ToolStripMenuItem themeLight = new ToolStripMenuItem(AGE.Text.ThemeLight);
 			ToolStripMenuItem themeDark = new ToolStripMenuItem(AGE.Text.ThemeDark);
+			ToolStripMenuItem storyCaption = new ToolStripMenuItem(AGE.Text.StoryCaption) { Enabled = false };
+			ToolStripMenuItem storyOff = new ToolStripMenuItem(AGE.Text.StoryOff);
+			ToolStripMenuItem storyHaiku = new ToolStripMenuItem(AGE.Text.HaikuChoice);
+			ToolStripMenuItem storySonnet = new ToolStripMenuItem(AGE.Text.SonnetChoice);
 			ToolStripMenuItem options = new ToolStripMenuItem(AGE.Text.OptionsMenu);
-			options.DropDownItems.AddRange(new ToolStripItem[] { whenClosed, reopen, stayClosed, new ToolStripSeparator(), themeCaption, themeSystem, themeLight, themeDark });
+			options.DropDownItems.AddRange(new ToolStripItem[] { whenClosed, reopen, stayClosed, new ToolStripSeparator(), themeCaption, themeSystem, themeLight, themeDark,
+				new ToolStripSeparator(), storyCaption, storyOff, storyHaiku, storySonnet });
 			options.DropDownOpening += (sender, args) =>
 			{
 				stayClosed.Checked = Settings.StayClosedToday;
@@ -962,7 +1022,13 @@ namespace AGE
 				themeSystem.Checked = theme == Settings.ThemeSystem;
 				themeLight.Checked = theme == Settings.ThemeLight;
 				themeDark.Checked = theme == Settings.ThemeDark;
+				storyOff.Checked = StoryModel == "";
+				storyHaiku.Checked = StoryModel == "haiku";
+				storySonnet.Checked = StoryModel == "sonnet";
 			};
+			storyOff.Click += (sender, args) => { Settings.Story = StoryModel = ""; };
+			storyHaiku.Click += (sender, args) => { Settings.Story = StoryModel = "haiku"; };
+			storySonnet.Click += (sender, args) => { Settings.Story = StoryModel = "sonnet"; };
 			reopen.Click += (sender, args) => Settings.StayClosedToday = false;
 			stayClosed.Click += (sender, args) => Settings.StayClosedToday = true;
 			themeSystem.Click += (sender, args) => { Settings.Theme = Settings.ThemeSystem; ApplyTheme(); };
@@ -1021,7 +1087,9 @@ namespace AGE
 				ServerState state = ServerState.Answering;
 				try
 				{
-					body = Get(Url + "?after=" + Interlocked.Read(ref LastId));
+					string story = StoryModel;
+					body = Get(Url + "?after=" + Interlocked.Read(ref LastId) + "&story=" + Interlocked.Read(ref StoryCursor)
+						+ (story != "" ? "&narrate=" + story + "&lang=" + (AGE.Text.Korean ? "ko" : "en") : ""));
 				}
 				catch (WebException e)
 				{
@@ -1101,11 +1169,24 @@ namespace AGE
 				{
 					// The server was restarted: its numbering starts again. Earlier rows stay, this window keeps the day's history.
 					Interlocked.Exchange(ref LastId, 0);
+					Interlocked.Exchange(ref StoryCursor, 0);
+					CallRows.Clear();
+					StoryDollars = 0.0;
 				}
 				foreach (object item in (System.Collections.IEnumerable)data["entries"])
 				{
 					AddEntry((Dictionary<string, object>)item);
 				}
+				if (data.ContainsKey("stories"))
+				{
+					foreach (object item in (System.Collections.IEnumerable)data["stories"])
+					{
+						AddStory((Dictionary<string, object>)item);
+					}
+					Interlocked.Exchange(ref StoryCursor, Convert.ToInt64(data["lastStory"]));
+				}
+				StoryDollars = Json.Num(data, "storyDollars");
+				StoryError = Json.Str(data, "storyError");
 				if (data.ContainsKey("idleSeconds"))
 				{
 					double idle = Convert.ToDouble(data["idleSeconds"]);
@@ -1117,7 +1198,9 @@ namespace AGE
 					}
 				}
 				ProjectLabel.Text = data["project"] + " · " + ((string)data["mode"] == "serve" ? AGE.Text.Serve : AGE.Text.Editor);
-				CountsLabel.Text = AGE.Text.Counts(AgeCalls, EngineCalls) + (AiDollars > 0 ? " · " + AGE.Text.AiCost(AiDollars) : "");
+				CountsLabel.Text = AGE.Text.Counts(AgeCalls, EngineCalls) + (AiDollars > 0 ? " · " + AGE.Text.AiCost(AiDollars) : "")
+					+ (StoryDollars > 0 ? " · " + AGE.Text.StoryCost(StoryDollars) : "")
+					+ (StoryModel != "" && StoryError != "" ? " · " + AGE.Text.StoryError(StoryError) : "");
 			}
 			ShowState();
 		}
@@ -1157,6 +1240,7 @@ namespace AGE
 			}
 
 			ListViewItem row = AddRow((string)entry["time"], what, rowKind);
+			if (kind != "connect") CallRows[Convert.ToInt64(entry["id"])] = row;
 			string target = Target(entry);
 			row.SubItems[2].Text = target;
 			object value;
@@ -1176,6 +1260,21 @@ namespace AGE
 			// A client that only connected has not started any work.
 			bWorkOpen = bWorkOpen || rowKind != RowKind.Notice;
 			LastText = target.Length > 0 ? what + " " + target : what;
+		}
+
+		/** The story's line for a call, on its own row right under the call's row. */
+		void AddStory(Dictionary<string, object> story)
+		{
+			ListViewItem call;
+			// The call's row is gone (the oldest rows go past MaxRows) or came from before this window opened.
+			if (!CallRows.TryGetValue(Convert.ToInt64(story["id"]), out call) || call.ListView == null) return;
+			int count = List.Items.Count;
+			bool bAtBottom = count == 0 || List.Items[count - 1].Bounds.Top < List.ClientSize.Height;
+			string text = (AGE.Text.Korean ? "ㄴ " : "↳ ") + Json.Str(story, "text");
+			ListViewItem row = new ListViewItem(new[] { "", text, "", "", "", "", "" }) { ForeColor = Colors.ForRow(RowKind.Story), Tag = RowKind.Story, ToolTipText = text };
+			List.Items.Insert(call.Index + 1, row);
+			if (List.Items.Count > MaxRows) List.Items.RemoveAt(0);
+			if (bAtBottom) List.Items[List.Items.Count - 1].EnsureVisible();
 		}
 
 		/** A call to the Claude API: the judge of age_run, or one answer of the chat. */

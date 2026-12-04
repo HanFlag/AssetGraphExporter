@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- The activity window can explain each call in a plain, light line under it (**Options > Explain each call**: Haiku 5.5 or Sonnet 5.5, your own `ANTHROPIC_API_KEY`). The why comes from the coding agent's own Claude Code session file; without one, the line says what the call did. It runs only while the window is open with the option on, and the status bar shows its cost.
 - The activity window has an AI chat (menu **AI chat**): ask Claude Haiku 5.5 or Sonnet 5.5 about the project with your own `ANTHROPIC_API_KEY`. It answers with the read-only `age_*` tools and shows each answer's cost; **Pass to Claude** hands a note to the connected AI with its next `age_*` result. The window and page also list each Claude API call (the chat, the editing plugin's `age_run` judge) with tokens and estimated cost.
 - Builds on Unreal Engine 5.9 (no longer on 5.8; the last 5.8.4 state is the tag `ue5.8`).
 - `age_niagara_overview` now answers with a short outline by default (module names only). `emitter` shows one emitter in detail and `full` the whole system, as before.

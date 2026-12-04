@@ -3,6 +3,7 @@
 #include "AGEMcpActivity.h"
 #include "AGEMcpChat.h"
 #include "AGEMcpState.h"
+#include "AGEMcpStory.h"
 #include "AGEMcpToolLog.h"
 #include "IModelContextProtocolModule.h"
 #include "ModelContextProtocolServer.h"
@@ -41,6 +42,9 @@ namespace AGE::McpActivityDetail
 {
 	constexpr int32 MaxEntries = 200;
 	constexpr int32 MaxTextLength = 300;
+	/** What the story gets of a call's arguments and answer. */
+	constexpr int32 MaxStoryArgumentsLength = 1500;
+	constexpr int32 MaxStoryAnswerLength = 800;
 	constexpr const TCHAR* PagePath = TEXT("/age/activity");
 	constexpr const TCHAR* ChatPath = TEXT("/age/activity/chat");
 	constexpr const TCHAR* PluginName = TEXT("AssetGraphExporterMcp");
@@ -54,6 +58,7 @@ namespace AGE::McpActivityDetail
 	{
 		int64 Id = 0;
 		FDateTime Time;
+		FDateTime Utc;
 		/** "tool" for age_* calls, "engineTool" for other tools (name only), "connect" when a client starts a session,
 		 *  "ai" for a call to the Claude API (Tool is its purpose: judge or chat). */
 		FString Kind;
@@ -76,6 +81,12 @@ namespace AGE::McpActivityDetail
 		int32 Chars = 0;
 		double Milliseconds = -1.0;
 		FString Error;
+		/** For the story: the arguments as JSON and the answer's start (age_* calls), cut. */
+		FString ArgumentsText;
+		FString Answer;
+		/** The story's line, and its place in the order lines came in (0: none yet). */
+		FString Story;
+		int64 StorySeq = 0;
 	};
 
 	struct FState
@@ -83,6 +94,7 @@ namespace AGE::McpActivityDetail
 		FCriticalSection Lock;
 		TArray<FEntry> Entries;
 		int64 NextId = 1;
+		int64 NextStorySeq = 1;
 		/** Set by any record (from any thread); the ticker starts the window once on the game thread. */
 		bool bOpenRequested = false;
 		bool bOpened = false;
@@ -116,6 +128,7 @@ namespace AGE::McpActivityDetail
 		FScopeLock Guard(&S.Lock);
 		Entry.Id = S.NextId++;
 		Entry.Time = FDateTime::Now();
+		Entry.Utc = FDateTime::UtcNow();
 		S.Entries.Add(MoveTemp(Entry));
 		if (S.Entries.Num() > MaxEntries)
 		{
@@ -174,7 +187,7 @@ namespace AGE::McpActivityDetail
 		return Html;
 	}
 
-	FString EntriesJson(int64 After)
+	FString EntriesJson(int64 After, int64 StoryAfter)
 	{
 		FState& S = State();
 		const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
@@ -182,15 +195,25 @@ namespace AGE::McpActivityDetail
 		Root->SetStringField(TEXT("mode"), AGE::Mcp::IsServeMode() ? TEXT("serve") : TEXT("editor"));
 
 		TArray<TSharedPtr<FJsonValue>> Items;
+		TArray<TSharedPtr<FJsonValue>> Stories;
 		{
 			FScopeLock Guard(&S.Lock);
 			Root->SetNumberField(TEXT("last"), static_cast<double>(S.NextId - 1));
+			Root->SetNumberField(TEXT("lastStory"), static_cast<double>(S.NextStorySeq - 1));
 			if (S.Entries.Num() > 0)
 			{
 				Root->SetNumberField(TEXT("idleSeconds"), FMath::RoundToDouble((FDateTime::Now() - S.Entries.Last().Time).GetTotalSeconds()));
 			}
 			for (const FEntry& Entry : S.Entries)
 			{
+				// Lines come after their call, so they are listed apart: by their own order, also for calls the reader already has.
+				if (Entry.StorySeq > StoryAfter)
+				{
+					const TSharedRef<FJsonObject> Story = MakeShared<FJsonObject>();
+					Story->SetNumberField(TEXT("id"), static_cast<double>(Entry.Id));
+					Story->SetStringField(TEXT("text"), Entry.Story);
+					Stories.Add(MakeShared<FJsonValueObject>(Story));
+				}
 				if (Entry.Id <= After)
 				{
 					continue;
@@ -251,6 +274,8 @@ namespace AGE::McpActivityDetail
 			}
 		}
 		Root->SetArrayField(TEXT("entries"), Items);
+		Root->SetArrayField(TEXT("stories"), Stories);
+		AGE::Mcp::Story::AddStatus(*Root);
 
 		FString Json;
 		const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
@@ -267,12 +292,19 @@ namespace AGE::McpActivityDetail
 		return Response;
 	}
 
-	/** GET /age/activity: the page. GET /age/activity?after=N: entries newer than N as JSON (the page polls this). */
+	/** GET /age/activity: the page. GET /age/activity?after=N&story=M: entries newer than N and story lines newer than M as JSON (the page polls this);
+	 *  with narrate=haiku|sonnet and lang=ko|en the reader asks for story lines (only while it keeps asking). */
 	bool HandleRequest(const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
 	{
 		if (const FString* After = Request.QueryParams.Find(TEXT("after")))
 		{
-			OnComplete(Utf8Response(EntriesJson(FCString::Atoi64(**After)), TEXT("application/json; charset=utf-8")));
+			if (const FString* Narrate = Request.QueryParams.Find(TEXT("narrate")))
+			{
+				const FString* Language = Request.QueryParams.Find(TEXT("lang"));
+				AGE::Mcp::Story::Want(*Narrate, Language ? *Language : FString());
+			}
+			const FString* StoryAfter = Request.QueryParams.Find(TEXT("story"));
+			OnComplete(Utf8Response(EntriesJson(FCString::Atoi64(**After), StoryAfter ? FCString::Atoi64(**StoryAfter) : 0), TEXT("application/json; charset=utf-8")));
 		}
 		else
 		{
@@ -362,6 +394,7 @@ namespace AGE::McpActivityDetail
 			FScopeLock Guard(&S.Lock);
 			S.bOpened = true;
 		}
+		AGE::Mcp::Story::Tick();
 		return true;
 	}
 
@@ -412,6 +445,8 @@ namespace AGE::McpActivityDetail
 		{
 			Entry.Line = Shorten(Lines[Next]);
 		}
+		const int32 SourceEnd = Next > 0 ? Text.Find(TEXT("\n")) + 1 : 0;
+		Entry.Answer = Text.Mid(SourceEnd, MaxStoryAnswerLength);
 	}
 }
 
@@ -459,6 +494,7 @@ void AGE::Mcp::Activity::Shutdown()
 	}
 	UnbindPage();
 	AGE::Mcp::Chat::Shutdown();
+	AGE::Mcp::Story::Shutdown();
 }
 
 void AGE::Mcp::Activity::RecordToolCall(const FString& Tool, const FJsonObject& Arguments, const FModelContextProtocolToolResult& Result, double Milliseconds)
@@ -471,8 +507,72 @@ void AGE::Mcp::Activity::RecordToolCall(const FString& Tool, const FJsonObject& 
 
 	Entry.bByChat = AGE::Mcp::Chat::IsRunningTool();
 	Entry.Arguments = ShownArguments(Arguments);
+	FJsonSerializer::Serialize(MakeShared<FJsonObject>(Arguments), TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Entry.ArgumentsText));
+	Entry.ArgumentsText.LeftInline(MaxStoryArgumentsLength);
 	ReadResult(Result, Entry);
 	Add(MoveTemp(Entry));
+}
+
+TArray<AGE::Mcp::Activity::FStoryCall> AGE::Mcp::Activity::CallsForStory(int64 After, int32 Max)
+{
+	using namespace AGE::McpActivityDetail;
+	FState& S = State();
+	FScopeLock Guard(&S.Lock);
+	TArray<FStoryCall> Calls;
+	for (const FEntry& Entry : S.Entries)
+	{
+		if (Calls.Num() >= Max)
+		{
+			break;
+		}
+		const bool bEngine = Entry.Kind == TEXT("engineTool");
+		if (Entry.Id <= After || !(bEngine || (Entry.Kind == TEXT("tool") && !Entry.bByChat)))
+		{
+			continue;
+		}
+		FStoryCall& Call = Calls.AddDefaulted_GetRef();
+		Call.Id = Entry.Id;
+		Call.Utc = Entry.Utc;
+		Call.Tool = Entry.Tool;
+		Call.bEngine = bEngine;
+		Call.Arguments = Entry.ArgumentsText;
+		Call.Answer = Entry.Answer;
+		Call.Error = Entry.Error;
+		Call.Milliseconds = Entry.Milliseconds;
+	}
+	return Calls;
+}
+
+int64 AGE::Mcp::Activity::LastIdBefore(const FDateTime& Utc)
+{
+	using namespace AGE::McpActivityDetail;
+	FState& S = State();
+	FScopeLock Guard(&S.Lock);
+	int64 Id = 0;
+	for (const FEntry& Entry : S.Entries)
+	{
+		if (Entry.Utc < Utc)
+		{
+			Id = Entry.Id;
+		}
+	}
+	return Id;
+}
+
+void AGE::Mcp::Activity::SetStory(int64 Id, const FString& Text)
+{
+	using namespace AGE::McpActivityDetail;
+	FState& S = State();
+	FScopeLock Guard(&S.Lock);
+	for (FEntry& Entry : S.Entries)
+	{
+		if (Entry.Id == Id)
+		{
+			Entry.Story = Text;
+			Entry.StorySeq = S.NextStorySeq++;
+			return;
+		}
+	}
 }
 
 TSharedRef<FJsonObject> AGE::Mcp::Activity::ShownArguments(const FJsonObject& Arguments)

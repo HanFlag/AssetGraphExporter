@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/DateTime.h"
 
 class FJsonObject;
 struct FModelContextProtocolToolResult;
@@ -32,4 +33,27 @@ namespace AGE::Mcp::Activity
 
 	/** Opens the activity window, or brings it to the front. False while no server runs. Game thread. */
 	bool OpenWindow();
+
+	/** A call the story (AGEMcpStory) describes: an age_* call of the MCP client (not the chat's), or an engine tool (name only). */
+	struct FStoryCall
+	{
+		int64 Id = 0;
+		FDateTime Utc;
+		FString Tool;
+		bool bEngine = false;
+		/** The arguments as JSON, the answer's start, or why it failed; cut. */
+		FString Arguments;
+		FString Answer;
+		FString Error;
+		double Milliseconds = -1.0;
+	};
+
+	/** Calls with an id above After, oldest first, at most Max. Any thread. */
+	TArray<FStoryCall> CallsForStory(int64 After, int32 Max);
+
+	/** The id of the last call recorded before Utc (0: none). Any thread. */
+	int64 LastIdBefore(const FDateTime& Utc);
+
+	/** The story's line for call Id: the page and window get it with their next read. Any thread. */
+	void SetStory(int64 Id, const FString& Text);
 }

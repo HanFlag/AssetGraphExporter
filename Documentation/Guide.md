@@ -207,6 +207,15 @@ A small Windows program, `AGEActivityWindow.exe`, shows what the AI is doing: it
 - The conversation lives in the server's memory, like the activity list: reopening the window shows it again, a server restart ends it. **New chat** starts over; **Stop** ends an answer in progress.
 - Only the window can use the chat: the server refuses requests without the window's header or with a browser's `Origin`, so a web page cannot spend your key or plant a note.
 
+### Each call explained in the activity window
+
+With **Options > Explain each call** set to Haiku 5.5 or Sonnet 5.5, a Claude model writes one plain, light line under each call in the list: why the AI made it and what it did (for example "Found the cylinder mesh in BasicShapes for the boss fight pillars").
+
+- When: a few seconds after the calls stop (at most 15 seconds after the first), the new calls go out together, up to 25 at a time. Only while the window is open with the option on: calls from while nobody asked get no line, except those of the last minute. The browser page doesn't show the lines.
+- The why: Claude Code keeps each session as a `.jsonl` file under `%USERPROFILE%\.claude\projects` (or `CLAUDE_CONFIG_DIR`). The editor reads what was added to the files written in the last 30 minutes (a file seen for the first time, its last 1 MB) and sends the sessions that made these calls. Without one, for example with another MCP client, the line says only what the call did.
+- Key and cost: the same `ANTHROPIC_API_KEY` as the chat. Sonnet costs about 20 times Haiku and writes better lines. The status bar shows the cost since the server started; a missing key or a failed request shows there too.
+- Data: the calls' arguments and the start of their answers, and from the session files the developer's requests, what the AI said and the tools it called (inputs cut to 300 characters), are sent to the Anthropic API under your key.
+
 ### Activity page
 
 The window reads a small page served at the same address as the MCP server: `http://127.0.0.1:8000/age/activity` (the port follows the MCP settings). You can also open that address in a browser.
